@@ -2,6 +2,12 @@
 
 **Ostfront** is a turn-based strategy game you play in the browser. You command Germany and Austria-Hungary in the spring and summer of 1915, during the Gorlice–Tarnów breakthrough on the Eastern Front. Each turn is two weeks (a *fortnight*): 2 May, 16 May, 30 May, 13 June, 27 June, and 11 July. The feel is closer to a light war board game like *Call of War* but at your own pace, with map depth inspired by *Hearts of Iron IV*, but scoped to one campaign on the Eastern Front. You do not need prior wargame experience; if you have played chess, Civilization, or a mobile strategy game, the ideas will feel familiar.
 
+<a href="https://github.com/raymondymmak/ostfront/blob/main/assets/readme/ostfront-promo.mp4">
+  <img src="assets/readme/ostfront-promo.gif" alt="Ostfront gameplay" width="100%">
+</a>
+
+*Watch the [44-second promo](https://github.com/raymondymmak/ostfront/blob/main/assets/readme/ostfront-promo.mp4)* (early-November build) · **[Play live](https://raymondymmak-ostfront.vercel.app)**
+
 **[Play Ostfront](https://raymondymmak-ostfront.vercel.app)**
 
 ### The history in 30 seconds
