@@ -12,7 +12,7 @@ import { scenarioSpec } from "@/lib/data/objectives"
 import { availableVictoryPoints } from "@/lib/engine/victory"
 import { provinceActionState } from "@/lib/orders"
 import { isBattleRoutineLine, routineLog, routineLogByTurn } from "@/lib/news/select"
-import { clickProvince } from "@/lib/ui/click-order"
+import { armedClickOrigin, clickProvince } from "@/lib/ui/click-order"
 import { fortDisplay } from "@/lib/ui/fort-display"
 import { frontEmphasis } from "@/lib/ui/front-emphasis"
 import { objectiveDisplay, scoreObjectiveValue } from "@/lib/ui/objective-display"
@@ -195,6 +195,17 @@ describe("click-to-order", () => {
       to: "kielce",
     })
     expect(clickProvince({ pendingId: "krakow" }, "krakow")).toEqual({ action: "clear", pendingId: null })
+  })
+
+  it("an origin with a queued order disarms so the next click selects instead", () => {
+    const queued = [{ from: "krakow" }]
+    expect(armedClickOrigin("krakow", queued)).toBeNull()
+    expect(armedClickOrigin("kielce", queued)).toBe("kielce")
+    expect(armedClickOrigin(null, queued)).toBeNull()
+    expect(clickProvince({ pendingId: armedClickOrigin("krakow", queued) }, "kielce")).toEqual({
+      action: "select",
+      pendingId: "kielce",
+    })
   })
 
   it("both maps use the shared click flow and keep the drag queue path", () => {

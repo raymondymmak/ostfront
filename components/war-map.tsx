@@ -46,7 +46,7 @@ import { installWarMapLayers } from "@/lib/map/war-map-layers"
 import { cursorTipPosition, hoverBeyondBase } from "@/lib/ui/map-hover"
 import { marchPreviewLine, previewMarch } from "@/lib/ui/legal-targets"
 import { railFeatureCollection, type RailEnd } from "@/lib/map/rail-lines"
-import { clickProvince } from "@/lib/ui/click-order"
+import { armedClickOrigin, clickProvince } from "@/lib/ui/click-order"
 import type { FrontEmphasis } from "@/lib/ui/front-emphasis"
 import type { ChipDrop } from "@/lib/ui/drag-order"
 import type { QueuedOrder } from "@/lib/orders"
@@ -410,12 +410,19 @@ export function WarMap({
           propsRef.current.onDraw(origin, target, commitAll)
         } else if (target) {
           // Click (no drag travel): first click arms the origin, second queues.
-          const result = clickProvince({ pendingId: clickOriginRef.current }, target)
-          if (result.action === "order") {
+          // An origin with a queued order is no longer armed; a click on a
+          // province the armed origin cannot legally order simply re-arms.
+          const armed = armedClickOrigin(clickOriginRef.current, propsRef.current.orders)
+          const result = clickProvince({ pendingId: armed }, target)
+          const board = { provinces: propsRef.current.provinces, treasury: propsRef.current.treasury }
+          const legalOrder =
+            result.action === "order" &&
+            previewMarch(board, propsRef.current.orders, result.from, result.to).ok
+          if (legalOrder && result.action === "order") {
             clickOriginRef.current = null
             setClickOrigin(null)
             propsRef.current.onDraw(result.from, result.to)
-          } else if (result.action === "select") {
+          } else if (result.action === "select" || result.action === "order") {
             clickOriginRef.current = target
             setClickOrigin(target)
             propsRef.current.onSelect(target)
@@ -602,7 +609,7 @@ export function WarMap({
   }, [encirclementRiskIds, provinces])
 
   // Leaving order mode disarms the click origin (derived, no effect needed).
-  const shownClickOriginId = orderMode ? clickOriginId : null
+  const shownClickOriginId = orderMode ? armedClickOrigin(clickOriginId, orders) : null
 
   useEffect(() => {
     const map = mapRef.current

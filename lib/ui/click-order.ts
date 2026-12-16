@@ -22,3 +22,17 @@ export function clickProvince(state: ClickOrderState, provinceId: string): Click
 export function clearedClickOrder(): ClickOrderState {
   return { pendingId: null }
 }
+
+/**
+ * An armed origin stops being armed once an order from it is queued (by
+ * click, drag, chip, or the Province panel neighbour button). The next map
+ * click then selects/arms that province instead of ordering from the old
+ * origin — so click-select and click-order never fight each other.
+ */
+export function armedClickOrigin(
+  pendingId: string | null,
+  queuedOrders: readonly { from: string }[],
+): string | null {
+  if (!pendingId) return null
+  return queuedOrders.some((order) => order.from === pendingId) ? null : pendingId
+}
