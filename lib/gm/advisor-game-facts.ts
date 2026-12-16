@@ -119,24 +119,32 @@ export function renderAdvisorGameFacts(
   if (oddsLine) lines.push(oddsLine)
 
   // Odds questions with nothing queued still get one grounded engine figure:
-  // the obvious candidate attack's preview (never an invented ratio).
-  if (
-    context.latestUserMessage &&
-    /odds|chance|can i attack|should i attack|attack|take|strike|march on/i.test(
-      context.latestUserMessage,
-    )
-  ) {
-    const enemyMentioned = mentionedIds.find((id) => findProvince(map, id)?.controller !== "central")
-    const centralMentioned = mentionedIds.find((id) => findProvince(map, id)?.controller === "central")
-    const candidate = enemyMentioned
-      ? bestCandidateAttack(map, { targetId: enemyMentioned })
-      : centralMentioned
-        ? bestCandidateAttack(map, { fromId: centralMentioned })
-        : bestCandidateAttack(map)
-    if (candidate) {
+  // the obvious candidate attack's preview (never an invented ratio), honoring
+  // any named origin/target/formation pin instead of substituting the strongest.
+  if (context.latestUserMessage) {
+    const questionCandidate = candidateAttackForQuestion(map, context.latestUserMessage, mentionedIds)
+    if (questionCandidate?.kind === "preview") {
+      const formationBit = questionCandidate.formationNames.length
+        ? ` (${questionCandidate.formationNames.join(", ")})`
+        : ""
       lines.push(
-        `Candidate attack preview (engine preview${queued.some((order) => order.type === "attack") ? " alongside your queued arrows" : ", nothing queued on it"}): ${provinceLabel(candidate.fromId)}→${provinceLabel(candidate.targetId)} — ${formatUiOddsForAdvisor(candidate.preview)}.`,
+        `Candidate attack preview (engine preview${queued.some((order) => order.type === "attack") ? " alongside your queued arrows" : ", nothing queued on it"}): ${provinceLabel(questionCandidate.fromId)}${formationBit}→${provinceLabel(questionCandidate.targetId)} — ${formatUiOddsForAdvisor(questionCandidate.preview)}.`,
       )
+    } else if (questionCandidate?.kind === "unavailable") {
+      lines.push(
+        `Candidate attack preview: cannot be isolated — ${questionCandidate.reason}. Do not substitute another origin's odds.`,
+      )
+    } else if (
+      /odds|chance|can i attack|should i attack|attack|take|strike|march on/i.test(
+        context.latestUserMessage,
+      )
+    ) {
+      const candidate = bestCandidateAttack(map)
+      if (candidate) {
+        lines.push(
+          `Candidate attack preview (engine preview${queued.some((order) => order.type === "attack") ? " alongside your queued arrows" : ", nothing queued on it"}): ${provinceLabel(candidate.fromId)}→${provinceLabel(candidate.targetId)} — ${formatUiOddsForAdvisor(candidate.preview)}.`,
+        )
+      }
     }
   }
 
@@ -232,14 +240,14 @@ export type CandidateAttack = {
  */
 export function bestCandidateAttack(
   map: GameState,
-  options: { fromId?: string; targetId?: string } = {},
+  options: { fromId?: string; targetId?: string; unitIds?: string[] } = {},
 ): CandidateAttack | null {
   let best: CandidateAttack | null = null
   let bestRank = -Infinity
   for (const origin of map.provinces) {
     if (origin.controller !== "central" || origin.supply < 30) continue
     if (options.fromId && origin.id !== options.fromId) continue
-    const unitIds = marchingColumnIds(origin, "central")
+    const unitIds = options.unitIds ?? marchingColumnIds(origin, "central")
     if (!unitIds.length) continue
     for (const neighborId of origin.neighbors) {
       if (options.targetId && neighborId !== options.targetId) continue
@@ -256,6 +264,191 @@ export function bestCandidateAttack(
     }
   }
   return best
+}
+
+const FORMATION_GENERIC_TOKENS = new Set([
+  "german", "austro", "hungarian", "central", "army", "corps", "artillery", "infantry",
+  "cavalry", "garrison", "group", "heavy", "the", "of", "and",
+])
+
+function foldedWordSet(text: string): Set<string> {
+  return new Set(foldDiacritics(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+}
+
+/**
+ * Formations named in the question ("the 11th Army", "Mackensen"), matched on
+ * distinctive name tokens. When an origin is pinned, formations posting
+ * elsewhere come back as unresolved — their preview must never be substituted.
+ */
+export function namedFormationIds(
+  map: GameState,
+  question: string,
+  originId?: string | null,
+): { unitIds: string[]; formationNames: string[]; unresolved: string | null } {
+  const words = foldedWordSet(question)
+  const matched: Array<{ unitId: string; name: string; provinceId: string }> = []
+  for (const province of map.provinces) {
+    for (const unit of province.units) {
+      if (unit.faction !== "central") continue
+      const tokens = foldDiacritics(unit.name).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+      const strong = tokens.filter(
+        (token) => !FORMATION_GENERIC_TOKENS.has(token) && (/\d/.test(token) || token.length >= 5),
+      )
+      if (strong.some((token) => words.has(token))) {
+        matched.push({ unitId: unit.id, name: unit.name, provinceId: province.id })
+      }
+    }
+  }
+  if (!matched.length) return { unitIds: [], formationNames: [], unresolved: null }
+  const formationNames = [...new Set(matched.map((item) => item.name))]
+  if (originId) {
+    const here = matched.filter((item) => item.provinceId === originId)
+    if (!here.length) {
+      const places = [...new Set(matched.map((item) => item.provinceId))]
+      return {
+        unitIds: [],
+        formationNames,
+        unresolved: `${formationNames.join(", ")} is posting in ${places.map(provinceLabel).join(", ")}, not ${provinceLabel(originId)}`,
+      }
+    }
+    return { unitIds: here.map((item) => item.unitId), formationNames, unresolved: null }
+  }
+  const places = new Set(matched.map((item) => item.provinceId))
+  if (places.size > 1) {
+    return {
+      unitIds: [],
+      formationNames,
+      unresolved: `more than one formation matches that name (in ${[...places].map(provinceLabel).join(", ")})`,
+    }
+  }
+  return { unitIds: matched.map((item) => item.unitId), formationNames, unresolved: null }
+}
+
+export type QuestionCandidate =
+  | {
+      kind: "preview"
+      fromId: string
+      targetId: string
+      preview: NonNullable<ReturnType<typeof engagementOdds>>
+      formationNames: string[]
+    }
+  | { kind: "unavailable"; reason: string; highlightId?: string }
+
+/**
+ * Candidate attack for an odds/attack question, honoring every named pin:
+ * origin ("from Katowice"), target ("Kielce"), and formation ("11th Army").
+ * A named pin that cannot be isolated returns `unavailable` — callers must
+ * say so rather than substitute another origin's preview.
+ */
+export function candidateAttackForQuestion(
+  map: GameState,
+  question: string,
+  mentionedIds: string[],
+): QuestionCandidate | null {
+  const fromMatch = question.match(/\bfrom\s+([^,?]+)/i)
+  const intoMatch = question.match(/\b(?:into|against)\s+([^,?]+?)(?:\s+from|\?|$|,)/i)
+  let originId = fromMatch?.[1] ? provinceIdFromLooseLabel(map, fromMatch[1]) : null
+  let targetId = null as string | null
+  const intoId = intoMatch?.[1] ? provinceIdFromLooseLabel(map, intoMatch[1]) : null
+  if (intoId && findProvince(map, intoId)?.controller !== "central") targetId = intoId
+  if (!targetId) {
+    targetId = mentionedIds.find((id) => findProvince(map, id)?.controller !== "central") ?? null
+  }
+  if (!originId) {
+    originId =
+      mentionedIds.find((id) => findProvince(map, id)?.controller === "central") ?? null
+  }
+
+  const formations = namedFormationIds(map, question, originId)
+  if (formations.unresolved) {
+    return { kind: "unavailable", reason: formations.unresolved, highlightId: originId ?? targetId ?? undefined }
+  }
+  let unitIds: string[] | undefined
+  if (formations.unitIds.length) {
+    unitIds = formations.unitIds
+    if (!originId) {
+      const located = map.provinces.find((province) => province.units.some((unit) => unit.id === unitIds![0]))
+      originId = located?.id ?? null
+    }
+  }
+  if (!originId && !targetId) return null
+
+  if (originId && targetId) {
+    const origin = findProvince(map, originId)!
+    const target = findProvince(map, targetId)!
+    if (target.controller === "central") {
+      return {
+        kind: "unavailable",
+        reason: `${provinceLabel(targetId)} is already held by the Central Powers`,
+        highlightId: targetId,
+      }
+    }
+    if (!origin.neighbors.includes(targetId)) {
+      return {
+        kind: "unavailable",
+        reason: `${provinceLabel(originId)} and ${provinceLabel(targetId)} share no border`,
+        highlightId: targetId,
+      }
+    }
+    if (origin.supply < 30) {
+      return {
+        kind: "unavailable",
+        reason: `${provinceLabel(originId)} supply is ${origin.supply}, below the 30 a march needs`,
+        highlightId: originId,
+      }
+    }
+    const ids = unitIds ?? marchingColumnIds(origin, "central")
+    const preview = ids.length ? engagementOdds(map, originId, targetId, ids) : null
+    if (!preview) {
+      return {
+        kind: "unavailable",
+        reason: `no marching column can be isolated from ${provinceLabel(originId)}`,
+        highlightId: originId,
+      }
+    }
+    return { kind: "preview", fromId: originId, targetId, preview, formationNames: formations.formationNames }
+  }
+
+  const best = bestCandidateAttack(map, {
+    ...(originId ? { fromId: originId } : {}),
+    ...(targetId ? { targetId } : {}),
+    ...(unitIds ? { unitIds } : {}),
+  })
+  if (!best) {
+    const pinned = originId ?? targetId
+    return {
+      kind: "unavailable",
+      reason: `no legal attack preview can be isolated ${originId ? `from ${provinceLabel(originId)}` : `into ${provinceLabel(targetId!)}`}`,
+      highlightId: pinned ?? undefined,
+    }
+  }
+  return { ...best, kind: "preview" as const, formationNames: formations.formationNames }
+}
+
+const PLACE_TOKEN_STOPWORDS = new Set([
+  "what", "tell", "from", "can", "should", "is", "does", "how", "why", "and", "into", "the",
+  "are", "was", "will", "would", "could", "did", "anything", "thanks", "sounds", "good",
+  "yes", "okay", "sure", "please", "i", "my", "your",
+])
+
+/** True when the question names a capitalized place that is not on the map. */
+export function hasUnknownPlaceWord(map: GameState, question: string): boolean {
+  const known = new Set<string>()
+  for (const province of map.provinces) {
+    for (const label of provinceLabels(province)) {
+      for (const token of foldDiacritics(label).toLowerCase().match(/[\p{L}]+/gu) ?? []) known.add(token)
+    }
+    for (const unit of province.units) {
+      for (const token of foldDiacritics(unit.name).toLowerCase().match(/[\p{L}]+/gu) ?? []) known.add(token)
+    }
+  }
+  for (const match of question.matchAll(/\p{Lu}[\p{L}]*/gu)) {
+    const token = foldDiacritics(match[0]).toLowerCase()
+    if (token.length < 3) continue
+    if (PLACE_TOKEN_STOPWORDS.has(token) || known.has(token)) continue
+    return true
+  }
+  return false
 }
 
 /**

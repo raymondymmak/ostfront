@@ -3,9 +3,13 @@ import { createInitialState } from "@/lib/data/scenario"
 import { staffMap } from "@/lib/gm/advisor"
 import {
   bestCandidateAttack,
+  candidateAttackForQuestion,
+  collectMentionedProvinceIds,
   factionStrength,
+  marchingColumnIds,
   renderAdvisorGameFacts,
 } from "@/lib/gm/advisor-game-facts"
+import { provinceLabel } from "@/lib/news/battle"
 import { coachCampaign } from "@/lib/gm/campaign-coach"
 import { engagementOdds } from "@/lib/engine/turn"
 import { formatUiOddsForAdvisor } from "@/lib/ui/odds-band"
@@ -341,6 +345,145 @@ describe("chief question grounding", () => {
       selectedProvinceId: "krakow",
     })
     expect(elliptical.reply).not.toMatch(/can't read that as a map question/i)
+  })
+
+  it("honors the named origin when both origin and target are named", async () => {
+    const state = createInitialState("normal")
+    const map = staffMap(state)
+    const katowice = map.provinces.find((province) => province.id === "katowice")!
+    const expectedPreview = engagementOdds(
+      map,
+      "katowice",
+      "kielce",
+      marchingColumnIds(katowice, "central"),
+    )!
+    const expected = (Math.round(expectedPreview.ratio * 10) / 10).toFixed(1).replace(/\.0$/, "")
+    const krakowPreview = engagementOdds(
+      map,
+      "krakow",
+      "kielce",
+      marchingColumnIds(map.provinces.find((p) => p.id === "krakow")!, "central"),
+    )!
+    const krakowFigure = (Math.round(krakowPreview.ratio * 10) / 10)
+      .toFixed(1)
+      .replace(/\.0$/, "")
+    expect(expected).not.toBe(krakowFigure)
+
+    const result = await coachCampaign({
+      state,
+      log: [],
+      messages: [{ role: "user", content: "Kielce from Katowice — what are the odds?" }],
+      queuedOrders: [],
+    })
+    expect(result.reply).toContain("Katowice")
+    expect(result.reply).toContain(expected + ":1")
+    expect(result.reply).not.toContain(krakowFigure + ":1")
+  })
+
+  it("honors a named origin alone, including elliptical follow-ups", async () => {
+    const state = createInitialState("normal")
+    const map = staffMap(state)
+    const candidate = candidateAttackForQuestion(
+      map,
+      "What are the odds from Stanislawow?",
+      collectMentionedProvinceIds(map, "What are the odds from Stanislawow?"),
+    )
+    expect(candidate?.kind).toBe("preview")
+    if (candidate?.kind !== "preview") return
+    expect(candidate.fromId).toBe("stanislawow")
+    const expected = candidate.preview.empty
+      ? null
+      : (Math.round(candidate.preview.ratio * 10) / 10).toFixed(1).replace(/\.0$/, "")
+
+    const result = await coachCampaign({
+      state,
+      log: [],
+      messages: [{ role: "user", content: "What are the odds from Stanislawow?" }],
+      queuedOrders: [],
+    })
+    expect(result.reply).toContain(provinceLabel("stanislawow"))
+    if (expected) expect(result.reply).toContain(expected + ":1")
+    expect(result.reply).not.toContain("Kraków into")
+
+    const elliptical = await coachCampaign({
+      state: createInitialState("normal"),
+      log: [],
+      messages: [
+        { role: "user", content: "What are my odds this fortnight?" },
+        { role: "advisor", content: "Nothing is queued there yet." },
+        { role: "user", content: "from Stanislawow?" },
+      ],
+      queuedOrders: [],
+    })
+    expect(elliptical.reply).toContain(provinceLabel("stanislawow"))
+    expect(elliptical.reply).not.toMatch(/can't read that as a map question/i)
+  })
+
+  it("honors a named single formation and refuses to substitute another origin's figure", async () => {
+    const state = createInitialState("normal")
+    const map = staffMap(state)
+    const solo = engagementOdds(map, "krakow", "kielce", ["g-kra-11"])!
+    const soloFigure = (Math.round(solo.ratio * 10) / 10).toFixed(1).replace(/\.0$/, "")
+
+    const result = await coachCampaign({
+      state,
+      log: [],
+      messages: [
+        { role: "user", content: "What are the odds for the 11th Army into Kielce?" },
+      ],
+      queuedOrders: [],
+    })
+    expect(result.reply).toContain(soloFigure + ":1")
+    expect(result.reply).toMatch(/11th Army/)
+
+    const wrongOrigin = await coachCampaign({
+      state: createInitialState("normal"),
+      log: [],
+      messages: [
+        {
+          role: "user",
+          content: "What are the odds for the 11th Army from Katowice into Kielce?",
+        },
+      ],
+      queuedOrders: [],
+    })
+    expect(wrongOrigin.reply).toMatch(/can't isolate/i)
+    expect(wrongOrigin.reply).not.toMatch(/:\s*1\b/)
+  })
+
+  it("redirects safety/odds-shaped questions about places off the map", async () => {
+    for (const content of [
+      "Is Paris safe?",
+      "Is it safe?",
+      "What are the odds in Paris?",
+    ]) {
+      const result = await coachCampaign({
+        state: createInitialState("normal"),
+        log: [],
+        messages: [{ role: "user", content }],
+        queuedOrders: [],
+      })
+      expect(result.reply).toMatch(/can't read that as a map question/i)
+      expect(result.reply).not.toMatch(/Białystok|Bialystok|Königsberg|Konigsberg|Memel/i)
+      expect(result.reply).not.toMatch(/strongest contact/i)
+      expect(result.reply).not.toMatch(/:\s*1\b/)
+    }
+  })
+
+  it("resolves elliptical safety follow-ups to the last named province", async () => {
+    const result = await coachCampaign({
+      state: emptiedKrakowState(),
+      log: [],
+      messages: [
+        { role: "user", content: "Is Kraków safe?" },
+        { role: "advisor", content: "Kraków is empty of Central formations." },
+        { role: "user", content: "Is it safe?" },
+      ],
+      queuedOrders: [],
+    })
+    expect(result.reply).toMatch(/Krak/)
+    expect(result.reply).toMatch(/empty of Central formations/i)
+    expect(result.reply).not.toMatch(/can't read that as a map question/i)
   })
 
   it("injects question-focus, since-last-turn, and unguarded lines into GAME_FACTS", () => {
