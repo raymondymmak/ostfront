@@ -71,7 +71,7 @@ An event the engine rejects stays on the turn record with status `rejected`. The
 
 ## Stavka opponent (Russian AI)
 
-Stavka varies by campaign seed (same seed replays the same orders): the first fortnight may dig, redeploy reserves, or probe, instead of one fixed script; X Corps on Kielce now marches to threatened Lublin or attacks when the odds clear the bar. Empty or token-held Kraków (≤32 strength) is punished on every difficulty even while you hold Russian soil, lost objectives are counterattacked (Hard retakes below even odds) with reserves staged beside them, and Stavka no longer digs provinces that are about to fall. Easy/Normal/Hard differ in attack caps, prongs, retake/token bars, and opening aggression — see `docs/RULES.md` § Stavka.
+Stavka varies by campaign seed (same seed replays the same orders): the first fortnight may dig, redeploy reserves, or probe, instead of one fixed script; X Corps on Kielce now marches to threatened Lublin or attacks when the odds clear the bar. A ratio-punishable Kraków (one neighbour alone at ≥3.0/2.25/1.60 odds by difficulty, or empty) is punished even while you hold Russian soil; a 34-gun rear guard alone triggers it on no difficulty. A threatened Kielce corps stays home on Easy/Normal. Lost objectives are counterattacked (Hard retakes below even odds) with reserves staged beside them, and Stavka no longer digs provinces that are about to fall — nor cancels its own attack by digging the attacking province. Easy/Normal/Hard differ in attack caps, prongs, retake/token bars, and opening aggression — see `docs/RULES.md` § Stavka.
 
 ---
 

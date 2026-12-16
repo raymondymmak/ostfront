@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { stavkaTurn } from "@/lib/ai/stavka"
 import { blankCampaign } from "@/lib/data/campaign"
+import { scenarioSpec } from "@/lib/data/objectives"
 import { createInitialState } from "@/lib/data/scenario"
-import type { GameState, Province, Unit } from "@/lib/types"
+import { spendable } from "@/lib/engine/economy"
+import { engagementOdds } from "@/lib/engine/turn"
+import { playTurn } from "@/lib/gm"
+import type { Difficulty, GameState, PlayerOrder, Province, Unit } from "@/lib/types"
 
 function unit(partial: Partial<Unit> & Pick<Unit, "id">): Unit {
   return {
@@ -134,9 +138,12 @@ describe("Stavka punishes a token-held Kraków", () => {
     )
   }
 
-  it("attacks a token Kraków on every difficulty even while the breach is open", () => {
-    for (const difficulty of ["easy", "normal", "hard"] as const) {
-      const proposals = stavkaTurn(tokenBoard(difficulty, 15, 2)).proposals
+  it("attacks a routed Kraków on Normal/Hard even while the breach is open, and forgives it on Easy", () => {
+    // Alone ratio here is ~2.7 (Kielce 36 morale 60 vs 6 morale 70, urban
+    // fort 2, defence floored at 8) — past Normal's 2.25 punish bar and
+    // Hard's 1.60, short of Easy's 3.0.
+    for (const difficulty of ["normal", "hard"] as const) {
+      const proposals = stavkaTurn(tokenBoard(difficulty, 6, 2)).proposals
       expect(proposals).toContainEqual({
         type: "attack",
         from: "kielce",
@@ -144,15 +151,66 @@ describe("Stavka punishes a token-held Kraków", () => {
         units: ["kie"],
       })
     }
+    expect(stavkaTurn(tokenBoard("easy", 6, 2)).proposals).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: "attack", target: "krakow" })]),
+    )
   })
 
-  it("scales the token bar by difficulty", () => {
+  it("scales the punish bar by difficulty", () => {
+    // Alone ratio ~2.18: past Hard's 1.60, short of Normal's 2.25 and
+    // Easy's 3.0, and short of the breach bars (2.15/2.35/∞) too.
     const attacks = (difficulty: GameState["difficulty"]) =>
-      stavkaTurn(tokenBoard(difficulty, 30, 0)).proposals.some(
+      stavkaTurn(tokenBoard(difficulty, 12, 0)).proposals.some(
         (proposal) => proposal.type === "attack" && proposal.target === "krakow",
       )
     expect(attacks("hard")).toBe(true)
-    expect(attacks("normal")).toBe(true)
+    expect(attacks("normal")).toBe(false)
+    expect(attacks("easy")).toBe(false)
+  })
+
+  it("judges the weakest Kraków formation (34 artillery) by ratio, not headcount", () => {
+    // A fixed ≤32 trigger can never fire here; the odds can. A full-strength
+    // Lemberg neighbour alone achieves roughly 2:1 against 34 guns in fort 2:
+    // past Hard's punish bar, short of Normal's.
+    const board34 = (difficulty: GameState["difficulty"]) =>
+      board(
+        [
+          province({
+            id: "lwow",
+            neighbors: ["krakow"],
+            units: [
+              unit({ id: "big", strength: 90 }),
+              unit({ id: "second", strength: 80 }),
+            ],
+          }),
+          province({
+            id: "krakow",
+            owner: "central",
+            controller: "central",
+            terrain: "urban",
+            fort: 2,
+            depot: "central",
+            neighbors: ["lwow"],
+            units: [unit({ id: "guns", faction: "central", kind: "artillery", strength: 34, morale: 82 })],
+          }),
+          // Breach open, so only the punish trigger (not the ordinary
+          // home-soil bar) can let Normal/Hard in.
+          province({
+            id: "wolyn",
+            owner: "russia",
+            controller: "central",
+            neighbors: [],
+            units: [unit({ id: "cp", faction: "central", strength: 40 })],
+          }),
+        ],
+        difficulty,
+      )
+    const attacks = (difficulty: GameState["difficulty"]) =>
+      stavkaTurn(board34(difficulty)).proposals.some(
+        (proposal) => proposal.type === "attack" && proposal.target === "krakow",
+      )
+    expect(attacks("hard")).toBe(true)
+    expect(attacks("normal")).toBe(false)
     expect(attacks("easy")).toBe(false)
   })
 
@@ -291,6 +349,44 @@ describe("Stavka fortification discipline", () => {
     expect(proposals).not.toContainEqual({ type: "fortify", province: "lublin" })
   })
 
+  it("never fortifies a province whose garrison already attacks this turn", () => {
+    // Fortifying binds the whole garrison: digging here would cancel the
+    // Warsaw prong into the weak neighbour the engine-side bug allowed.
+    const state = board([
+      province({
+        id: "warszawa",
+        neighbors: ["strong", "weak"],
+        depot: "russia",
+        units: [
+          unit({ id: "w1", strength: 80 }),
+          unit({ id: "w2", strength: 30 }),
+        ],
+      }),
+      province({
+        id: "strong",
+        owner: "central",
+        controller: "central",
+        neighbors: ["warszawa"],
+        units: [unit({ id: "s", faction: "central", strength: 120 })],
+      }),
+      province({
+        id: "weak",
+        owner: "central",
+        controller: "central",
+        neighbors: ["warszawa"],
+        units: [unit({ id: "w", faction: "central", strength: 15 })],
+      }),
+    ])
+    const proposals = stavkaTurn(state).proposals
+    expect(proposals).toContainEqual({
+      type: "attack",
+      from: "warszawa",
+      target: "weak",
+      units: ["w1"],
+    })
+    expect(proposals).not.toContainEqual({ type: "fortify", province: "warszawa" })
+  })
+
   it("does not dig at all when every candidate is about to fall", () => {
     const state = board([
       province({
@@ -309,5 +405,207 @@ describe("Stavka fortification discipline", () => {
     expect(stavkaTurn(state).proposals).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ type: "fortify" })]),
     )
+  })
+})
+
+describe("Stavka lone Kielce under threat", () => {
+  function threatenedKielce(difficulty: Difficulty) {
+    return board(
+      [
+        province({
+          id: "kielce",
+          neighbors: ["katowice", "krakow"],
+          units: [unit({ id: "kie", strength: 36 })],
+        }),
+        province({
+          id: "katowice",
+          owner: "central",
+          controller: "central",
+          neighbors: ["kielce"],
+          units: [unit({ id: "threat", faction: "central", strength: 90 })],
+        }),
+        province({
+          id: "krakow",
+          owner: "central",
+          controller: "central",
+          terrain: "urban",
+          fort: 2,
+          depot: "central",
+          neighbors: ["kielce"],
+          units: [],
+        }),
+      ],
+      difficulty,
+    )
+  }
+
+  it("does not abandon threatened Kielce to take empty Kraków on any difficulty", () => {
+    // Easy/Normal: the lone-corps guard (threat ≥ 0.9) blocks it. Hard: the
+    // threatened-front rule blocks it — Kielce may only strike Katowice.
+    for (const difficulty of ["easy", "normal", "hard"] as const) {
+      const proposals = stavkaTurn(threatenedKielce(difficulty)).proposals
+      expect(
+        proposals.some(
+          (proposal) =>
+            proposal.type === "attack" && proposal.from === "kielce" && proposal.target === "krakow",
+        ),
+      ).toBe(false)
+      expect(
+        proposals.some((proposal) => proposal.type === "move" && proposal.unit === "kie"),
+      ).toBe(false)
+    }
+  })
+})
+
+describe("difficulty scaling in full campaigns", () => {
+  const RANK: Record<string, number> = {
+    defeat: 0,
+    draw: 1,
+    marginal: 2,
+    victory: 3,
+    decisive: 4,
+    brilliant: 5,
+  }
+
+  function distanceToTargets(state: GameState, from: string, targets: Set<string>): number {
+    if (targets.has(from)) return 0
+    const seen = new Set([from])
+    let edge = [from]
+    let steps = 0
+    while (edge.length) {
+      steps += 1
+      const next: string[] = []
+      for (const id of edge) {
+        const found = state.provinces.find((item) => item.id === id)!
+        for (const neighbor of found.neighbors) {
+          if (seen.has(neighbor)) continue
+          if (targets.has(neighbor)) return steps
+          seen.add(neighbor)
+          next.push(neighbor)
+        }
+      }
+      edge = next
+    }
+    return 99
+  }
+
+  /** Competent player: keep the depot's strongest corps home, attack toward the eastern objectives, recruit. */
+  async function competentCampaign(difficulty: Difficulty, seed: number) {
+    let state = createInitialState(difficulty)
+    state.seed = seed
+    const eastern = scenarioSpec(state.scenario)
+      .objectives.filter((objective) => objective.side === "eastern")
+      .map((objective) => objective.id)
+    const southern = [
+      "krakow",
+      "lwow",
+      "kielce",
+      "katowice",
+      "stanislawow",
+      "podkarpatska_rus",
+      "eastern_slovakia",
+      "tesinsko",
+      "bucovina",
+      "lublin",
+      "wolyn",
+    ]
+    for (let turn = 0; turn < 8 && !state.result; turn += 1) {
+      const orders: PlayerOrder[] = []
+      const used = new Set<string>()
+      const targets = new Set(
+        eastern.filter(
+          (id) => state.provinces.find((item) => item.id === id)?.controller !== "central",
+        ),
+      )
+      const provinces = state.provinces
+        .filter((item) => item.controller === "central" && southern.includes(item.id))
+        .sort(
+          (a, b) =>
+            distanceToTargets(state, a.id, targets) - distanceToTargets(state, b.id, targets),
+        )
+      let attacks = 0
+      for (const found of provinces) {
+        if (found.supply < 30) continue
+        const units = found.units.filter(
+          (item) => item.faction === "central" && !used.has(item.id),
+        )
+        const spare =
+          found.depot === "central" && units.length > 1
+            ? [...units].sort((a, b) => b.strength - a.strength).slice(1)
+            : units
+        if (!spare.length) continue
+        let best: { to: string; score: number } | null = null
+        for (const neighborId of found.neighbors) {
+          const target = state.provinces.find((item) => item.id === neighborId)!
+          if (target.controller === "central") continue
+          const odds = engagementOdds(
+            state,
+            found.id,
+            target.id,
+            spare.map((item) => item.id),
+          )
+          if (!odds) continue
+          const objective = targets.has(target.id)
+          if (!odds.empty && odds.ratio < (objective ? 0.85 : 1.0)) continue
+          if (!objective && distanceToTargets(state, target.id, targets) >= distanceToTargets(state, found.id, targets)) continue
+          const score = (objective ? 100 : 0) + Math.min(odds.ratio, 3)
+          if (!best || score > best.score) best = { to: target.id, score }
+        }
+        if (best && attacks < 3) {
+          orders.push({
+            type: "attack",
+            from: found.id,
+            target: best.to,
+            unitIds: spare.map((item) => item.id),
+          })
+          spare.forEach((item) => used.add(item.id))
+          attacks += 1
+          continue
+        }
+        if (!targets.size) continue
+        const step = found.neighbors
+          .filter(
+            (neighborId) =>
+              state.provinces.find((item) => item.id === neighborId)?.controller === "central",
+          )
+          .sort(
+            (a, b) => distanceToTargets(state, a, targets) - distanceToTargets(state, b, targets),
+          )[0]
+        if (step && distanceToTargets(state, step, targets) < distanceToTargets(state, found.id, targets)) {
+          const mover = [...spare].sort((a, b) => b.strength - a.strength)[0]
+          orders.push({ type: "move", unitId: mover.id, to: step })
+          used.add(mover.id)
+        }
+      }
+      const budget = spendable(state, "central", used)
+      if (budget.mp >= 6 && budget.ip >= 3) {
+        const yard = state.provinces.find(
+          (item) => item.id === "krakow" && item.controller === "central" && item.supply >= 60,
+        )
+        if (yard) orders.push({ type: "recruit", provinceId: yard.id, unitKind: "infantry" })
+      }
+      state = (await playTurn(state, orders)).state
+    }
+    return { grade: state.result?.grade ?? "draw", homeLost: state.homeLost }
+  }
+
+  it("is winnable on Easy and Normal across seeds, and clearly harder on Hard", async () => {
+    const seeds = [1000, 1017, 1034, 1051]
+    const results = {} as Record<Difficulty, { grade: string; homeLost: boolean }[]>
+    for (const difficulty of ["easy", "normal", "hard"] as const) {
+      results[difficulty] = []
+      for (const seed of seeds) {
+        results[difficulty].push(await competentCampaign(difficulty, seed))
+      }
+    }
+    for (const difficulty of ["easy", "normal"] as const) {
+      for (const result of results[difficulty]) {
+        expect(RANK[result.grade]).toBeGreaterThanOrEqual(RANK.marginal)
+        expect(result.homeLost).toBe(false)
+      }
+    }
+    const average = (difficulty: Difficulty) =>
+      results[difficulty].reduce((sum, item) => sum + RANK[item.grade], 0) / seeds.length
+    expect(average("hard")).toBeLessThan(average("normal"))
   })
 })

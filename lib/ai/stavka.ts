@@ -57,17 +57,25 @@ const RETAKE_FLOOR: Record<Difficulty, number> = {
 }
 
 /**
- * A home city held by a token (or nobody) is not a fortress to respect
- * while the breach is sealed — it is the cheapest win on the map. The
- * breach bar above never applies to it. Easy still needs near-even odds.
+ * A home city whose garrison cannot stop even one neighbouring corps is
+ * not a fortress to respect while the breach is sealed — it is the
+ * cheapest win on the map. The breach bar above never applies to it.
+ * "Token" is a ratio, not a headcount: the weakest Kraków formation left
+ * behind is 34 strength, so a fixed-strength trigger can never fire.
+ * The trigger is the best single-prong odds any Russian neighbour can
+ * achieve; Easy needs a rout, Normal a clear mismatch, Hard merely a
+ * winning fight. An empty city has infinite odds and always qualifies.
  */
 const TOKEN_HOME_THRESHOLD: Record<Difficulty, number> = {
   easy: 0.95,
   normal: 0.85,
   hard: 0.75,
 }
-/** Total defending strength at or below this counts as a token garrison. */
-const TOKEN_HOME_MAX_STRENGTH = 32
+const PUNISH_ALONE_RATIO: Record<Difficulty, number> = {
+  easy: 3.0,
+  normal: 2.25,
+  hard: 1.6,
+}
 
 /**
  * Fortify lands next fortnight, so digging in a province the enemy can
@@ -164,16 +172,16 @@ function planAttacks(
       // A lone shoulder corps (Kielce's X Corps) is the garrison of a
       // non-objective province: on Normal/Hard it may march off when the
       // attack itself clears the bar, and on any difficulty it may take an
-      // empty or token-held home city. Depots and victory cities keep a man.
+      // empty or punishable home city. Depots and victory cities keep a man.
       let pool = spare
       if (!pool.length) {
-        if (!canEmptyShoulder(state, province) || !loneAttackAllowed(state, difficulty, target)) continue
+        if (!canEmptyShoulder(state, province) || !loneAttackAllowed(state, difficulty, province, target)) continue
         pool = [...units].sort((a, b) => b.strength - a.strength || a.id.localeCompare(b.id))
       }
       const chosen = committedProng(pool, province, target, threshold)
       if (!chosen.length) continue
       candidates.push({
-        score: targetScore(state, target, chosen, province) + scoreJitter(state, difficulty, province.id, target.id),
+        score: targetScore(state, difficulty, target, chosen, province) + scoreJitter(state, difficulty, province.id, target.id),
         from: province.id,
         target: target.id,
         units: chosen.map((unit) => unit.id),
@@ -207,7 +215,7 @@ function planAttacks(
       if (alone >= threshold) continue
       const prongs = [primary]
       const mayPinch =
-        isRetakeTarget(state, target) || difficulty === "hard" || isTokenHeldHome(state, target)
+        isRetakeTarget(state, target) || difficulty === "hard" || isPunishableHome(state, difficulty, target)
       while (mayPinch && prongs.length < maxProngs && attacks.length + prongs.length < cap) {
         if (prongRatio(state, prongs) >= threshold) break
         const current = prongRatio(state, prongs)
@@ -229,7 +237,7 @@ function planAttacks(
       // A retake (or a token-held home city) may pinch at its own bar;
       // fresh ground on Normal still has to clear 1.45 combined.
       const pinchBar =
-        isRetakeTarget(state, target) || isTokenHeldHome(state, target)
+        isRetakeTarget(state, target) || isPunishableHome(state, difficulty, target)
           ? threshold
           : difficulty === "hard"
             ? threshold
@@ -297,7 +305,7 @@ function attackThreshold(
   breach: boolean,
   target: Province,
 ): number {
-  if (isTokenHeldHome(state, target)) return TOKEN_HOME_THRESHOLD[difficulty]
+  if (isPunishableHome(state, difficulty, target)) return TOKEN_HOME_THRESHOLD[difficulty]
   if (target.owner === "central" && !isEasternObjective(state, target.id)) {
     return breach ? HOME_WHILE_BREACH[difficulty] : STAVKA_THRESHOLD[difficulty]
   }
@@ -322,15 +330,40 @@ function isRetakeTarget(state: GameState, target: Province): boolean {
   return target.owner === "russia" || isEasternObjective(state, target.id)
 }
 
-function isTokenHeldHome(state: GameState, target: Province): boolean {
+/**
+ * Best odds a single Russian neighbour can achieve against this target,
+ * using the units it could actually send (spares, or its whole garrison
+ * for a shoulder corps). Infinity against an empty province.
+ */
+function bestAloneRatio(state: GameState, target: Province): number {
+  let best = 0
+  for (const neighborId of target.neighbors) {
+    const neighbor = findProvince(state, neighborId)
+    if (!neighbor || neighbor.controller !== "russia" || neighbor.supply < 30) continue
+    const units = garrisonUnits(neighbor)
+    let pool = spareUnits(state, neighbor, units)
+    if (!pool.length && canEmptyShoulder(state, neighbor)) pool = units
+    if (!pool.length) continue
+    best = Math.max(best, odds(pool, neighbor, target))
+  }
+  return best
+}
+
+/**
+ * The home city is punishable when one neighbour alone achieves the
+ * difficulty's punish ratio against it. Ratio-based, so a 34-strength
+ * weakest-formation garrison counts exactly as the odds say it should:
+ * at the opening Kielce alone is ~0.54 against that garrison, Lublin
+ * ~0.90, Lemberg ~1.15 — below every bar (Hard 1.60). Only a genuinely
+ * naked city (empty, or a full-strength neighbour army facing a token)
+ * is punished, and on Easy/Normal that takes a rout.
+ */
+function isPunishableHome(state: GameState, difficulty: Difficulty, target: Province): boolean {
   const home = scenarioSpec(state.scenario).objectives.some(
     (objective) => objective.id === target.id && objective.side === "home",
   )
   if (!home || target.controller !== "central") return false
-  const held = target.units
-    .filter((unit) => unit.faction === "central")
-    .reduce((sum, unit) => sum + unit.strength, 0)
-  return held <= TOKEN_HOME_MAX_STRENGTH
+  return bestAloneRatio(state, target) >= PUNISH_ALONE_RATIO[difficulty]
 }
 
 /** Non-depot, non-objective provinces may be emptied by a march or attack. */
@@ -341,11 +374,16 @@ function canEmptyShoulder(state: GameState, province: Province): boolean {
 function loneAttackAllowed(
   state: GameState,
   difficulty: Difficulty,
+  province: Province,
   target: Province,
 ): boolean {
+  // Hard accepts the risk. On Easy/Normal a lone corps never abandons a
+  // province the enemy can already hurt to go chasing a battle elsewhere —
+  // Kielce under a 90-strength threat stays on Kielce.
+  if (difficulty !== "hard" && threatRatio(state, province) >= 0.9) return false
   if (difficulty !== "easy") return true
   if (!target.units.some((unit) => unit.faction === "central")) return true
-  return isTokenHeldHome(state, target)
+  return isPunishableHome(state, difficulty, target)
 }
 
 function seededRng(state: GameState, salt: number): () => number {
@@ -457,7 +495,14 @@ function planFortify(state: GameState, used: Set<string>): Proposal | null {
     .filter(
       (province) => province.fort + (province.fortPending ?? 0) < 3 && province.supply >= 40,
     )
-    .filter((province) => garrisonUnits(province).some((unit) => !used.has(unit.id)))
+    // Fortifying binds the whole garrison for the fortnight, so a province
+    // any of whose formations already attack or march this turn cannot dig
+    // — the engine would cancel that formation's own order (e.g. a prong
+    // into Kraków) in favour of the shovels.
+    .filter((province) => {
+      const garrison = garrisonUnits(province)
+      return garrison.length > 0 && garrison.every((unit) => !used.has(unit.id))
+    })
     // Digging binds the garrison and the fort lands next fortnight: only
     // dig where the enemy can hurt us but cannot simply take the province
     // this fortnight (threat at or past the ceiling means it is falling).
@@ -664,14 +709,20 @@ function odds(attackers: Unit[], from: Province, target: Province): number {
   return attack / Math.max(8, defense)
 }
 
-function targetScore(state: GameState, target: Province, attackers: Unit[], from: Province): number {
+function targetScore(
+  state: GameState,
+  difficulty: Difficulty,
+  target: Province,
+  attackers: Unit[],
+  from: Province,
+): number {
   const spec = scenarioSpec(state.scenario)
   const breach = centralHoldsRussianSoil(state)
   const home = spec.objectives.find((item) => item.id === target.id && item.side === "home")
   const retake = isRetakeTarget(state, target)
   let score = Math.min(odds(attackers, from, target), 4) * 5
   if (retake) score += 80
-  if (home && isTokenHeldHome(state, target)) score += 250
+  if (home && isPunishableHome(state, difficulty, target)) score += 250
   else if (home && !breach) score += 40 + home.vp * 20
   else if (home) score += 8
   if (target.depot === "central" && !breach) score += 30
