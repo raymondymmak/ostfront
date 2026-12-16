@@ -155,6 +155,40 @@ describe("supply freeze diagnosis and fall-back (ADR 023)", () => {
     expect(fallen!.morale).toBe(76)
   })
 
+  it("keeps fall-back attrition through income and refit at a well-supplied destination (playTurn)", async () => {
+    // Regression (Tester B): the 12% attrition used to be refunded the same
+    // turn by automatic refit + morale recovery (64 -> 56 in the resolver,
+    // back to 64/80 by turn end), so falling back was free while the
+    // chronicle claimed a cost. Destination supply >= 50 is exactly where
+    // refit applies.
+    const state = createInitialState("normal")
+    const lublin = province(state, "lublin")
+    const krakow = province(state, "krakow")
+    lublin.controller = "central"
+    lublin.units = [...krakow.units]
+    krakow.units = []
+    const kielce = province(state, "kielce")
+    kielce.controller = "central"
+    kielce.units = []
+    applySupply(state)
+    expect(province(state, "lublin").supply).toBeLessThan(30)
+    expect(province(state, "kielce").supply).toBeGreaterThanOrEqual(50)
+
+    const played = await playTurn(state, [{ type: "move", unitId: "g-kra-11", to: "kielce" }])
+    const move = played.record.resolutions.find((item) => item.proposal.type === "move")
+    expect(move?.status).toBe("applied")
+    expect(move?.summary).toMatch(/Falling back from supply \d+: stragglers cost 8 strength/)
+
+    // Chronicle and ledger now agree: the 8-strength / 4-morale cost persists
+    // through turn end despite this fortnight's income and refit phase.
+    const fallen = province(played.state, "kielce").units.find((unit) => unit.id === "g-kra-11")
+    expect(fallen?.strength).toBe(56)
+    expect(fallen?.morale).toBe(76)
+    expect(
+      played.record.logistics.some((line) => /Central Powers formations? receive reinforcements/.test(line)),
+    ).toBe(false)
+  })
+
   it("still refuses attacks and sideways moves from a frozen province, with the cause named", async () => {
     const state = frozenLublin()
     const played = await playTurn(state, [

@@ -252,7 +252,7 @@ Numbers below are from source, not paraphrase.
 - Capacity by terrain (e.g. urban 62, plains 44) plus depot +34, +6 per rail edge.
 - Depot attacks floor at **72%** of network supply (`DEPOT_ATTACK_SUPPLY_FLOOR`).
 - Diagnosis (`diagnoseSupply` / `describeSupplyProblem`): below 30 is **crowded** (network ≥ 30, garrison over capacity) or **cut-off** (network < 30). Refusals, hover tags (`Supply 22 < 30 · crowded`), and chronicle logistics name the cause.
-- Fall-back (ADR 023): from supply < 30 a move to a friendly neighbour with higher supply is legal and pays 12% attrition + −4 morale (`fallbackAttritionLoss`); attacks still need 30. Implemented in `validateMove` (`simultaneous.ts`, attrition as hits before materialisation) and mirrored in `applyMove` (`turn.ts`).
+- Fall-back (ADR 023): from supply < 30 a move to a friendly neighbour with higher supply is legal and pays 12% attrition + −4 morale (`fallbackAttritionLoss`); attacks still need 30. Implemented in `validateMove` (`simultaneous.ts`, attrition as hits before materialisation) and mirrored in `applyMove` (`turn.ts`). Stragglers are collected into `fallbackExhausted` and skipped by that fortnight's refit heal and morale recovery (`reinforceFaction`), so the cost persists to turn end and matches the chronicle line.
 
 ### Economy highlights (`lib/engine/economy.ts`)
 
