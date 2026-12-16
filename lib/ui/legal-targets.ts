@@ -238,6 +238,9 @@ function depotWarning(
   )
   if (from.depot !== "central" || remaining.length > 0) return null
   const noun = voice === "order" ? "order" : "arrow"
+  if (from.id === "krakow") {
+    return `This ${noun} empties Kraków, your home city. If Russia holds it at the close, the campaign is a defeat.`
+  }
   return `This ${noun} empties the ${from.name} depot. Leave a garrison unless you mean to abandon it.`
 }
 

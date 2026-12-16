@@ -1,0 +1,34 @@
+# Make scoring monotonic, discount single-origin mass, and let frozen stacks fall back
+
+**Status:** proposed
+**Date:** 2026-12-15
+
+## Context
+
+The 13-tester playtest swarm (47 campaigns) found a cluster of balance failures that all live in scoring, supply, and combat resolution:
+
+- The score was `captured × 100 + spare fortnights × 50 − strength lost ÷ 10`, with no grade term except Brilliant. A defeat holding Lemberg scored 395 while an idle draw scored −2 (and a defeat holding all 9 VP scored 860): the grade ordering was invisible in the number, so doing nothing could outscore fighting and losing Kraków.
+- Pooling the entire Kraków stack (200 strength) into Lemberg on turn 0 previewed at 1.30:1 and took it on any decent roll, emptying the home city in the process; the campaign was effectively decided in 1–2 fortnights. The depot supply floor (72% of network) let an over-capacity stack march at depot rates regardless of crowding.
+- Capturing Lublin or Kielce with the full stack dropped effective supply below 30 and froze it: no attack, no move, no retreat, no attrition, and no explanation — a crowded province and a cut-off province looked identical.
+- Losing Kraków raised no warning until the end screen, even though it quietly ruled out a Brilliant and set up an end-of-campaign defeat.
+- Treasury piled up unspendable (`126 MP / 180 IP` after an idle 6-turn campaign on Normal): the only sinks are recruiting (max 2 pending per yard, few yards), fortify (2 IP, max level 3), and automatic refit. Warsaw also reads as a prize while carrying 0 VP.
+
+## Decision
+
+**Scoring (`lib/engine/victory.ts`).** Each grade owns a fixed, non-overlapping band — defeat −400…−101, draw −100…199, marginal 200…399, victory 400…599, decisive 600…899, brilliant 900…1300 — so a lower grade can never outscore a higher one for any inputs. Within its band, `score = gradeBase + captured×10 + spareFortnights×15 − min(90, CP strength lost ÷ 5)`, clamped to the band. `describeScore` prints the arithmetic in the chronicle campaign-end line. The playtest cases become: that defeat −219, the idle draw −4 (still a draw, still below every win, and no longer above a fighting defeat's VP haul).
+
+**Concentration discount (`lib/engine/assault.ts`, `lib/engine/supply.ts`).** In a live assault each prong's power is discounted by `concentrationFactor(attackingStrength, originCapacity)`: strength a single launch province sends beyond what that province can feed counts at 30%. Splitting strength across launch provinces (a pincer) is not discounted, because each prong draws on its own capacity. The starved-convergence path keeps its existing worst-prong + target-choke penalty. Live assaults also march at `assaultSupplyFromProvince`: the depot bulk-ration floor is scaled by `capacity ÷ garrison` once over capacity, so only the feedable garrison marches at depot rates. `attackerSupplyFromProvince` is deliberately unchanged — Stavka and the advisor keep reading odds through it, so thread 2's AI inputs do not move; only live resolution and the shared engagement preview (which uses the assault path) see the discount. Numbers: the turn-0 Kraków all-in previews 0.78:1 (even a roll of 6 fails), a 3-corps single-origin attack 0.71:1, while the prepared converging attack (Kraków + Stanislav + Bukovina) previews 1.21:1 and takes Lemberg turn 0 leaving the Guard Corps in Kraków. Lublin fort 3 remains a pincer problem by design: single-prong attacks stay weak, converging prongs each under their own capacity are not discounted.
+
+**Supply diagnosis + fall-back (`lib/engine/supply.ts`, `simultaneous.ts`, `turn.ts`).** `diagnoseSupply` splits below-30 provinces into _crowded_ (network ≥ 30, garrison over capacity) and _cut-off_ (network < 30, no route to a friendly depot); refusal lines, hover tags (`Supply 22 < 30 · crowded`), and the chronicle logistics name the cause and the remedy. A formation in a below-30 province may now **fall back** to a neighbouring friendly province with higher supply (attacks still need 30): it pays 12% strength attrition and −4 morale, never below fighting minimum from attrition alone. Both the simultaneous resolver and the direct `applyMove` path implement it, so map arrows, chip drags, and the advisor dry-run agree. This also gives a frozen stack the dispersal move it lacked: the stack splits across provinces, each under its own capacity, recover supply next fortnight.
+
+**Home-city warnings (`lib/engine/victory.ts`, `turn.ts`, `components/hud.tsx`, order warnings).** `homeCityWarnings` reports a fallen home city (`lost`: retake before the close or defeat, Brilliant impossible) and a thinly held one (`threatened`, under 36 strength). The HUD shows `[data-testid=home-warning]` live; the chronicle logs `HOME CITY LOST.` / `HOME CITY AT RISK.` the fortnight it happens; order notes for emptying Kraków now state the defeat stakes instead of the generic depot line. Recapture logs a retaken line (and reminds that Brilliant stays ruled out once `homeLost` is set).
+
+**VP transparency.** Warsaw and Kielce carry 0 VP — documented in `docs/RULES.md`; taking Warsaw still matters for its depot, taking Kielce for position, but neither scores.
+
+**Money sink: deferred.** A new spend (e.g. a "stockpile supplies" order: IP for a decaying supply modifier) needs a new `PlayerOrder`/`Proposal` type threaded through `lib/orders.ts`, `lib/gm/interpret.ts`, the province panel, and advisor drafts — files owned by the parallel Chief (thread 1) and UI (thread 4) work. Doing it here would guarantee merge conflicts for a cosmetic pile. Recorded here as the proposed follow-up; the pressure valve that exists today (recruit more aggressively from more yards as you conquer urban provinces) is unchanged.
+
+## Consequences
+
+Turn-0 all-in no longer wins on any die (proven by a seeded sim in `tests/balance-scoring-supply.test.ts`); the prepared converging offensive still takes Lemberg on turn 0 and the balance-sim `sensible` policy still wins on Easy/Normal (6/6 marginal) and reaches Victory on some Hard seeds. Existing balance tests that asserted single-origin turn-0 captures were rewritten to the converging attack. The coach-eval fixture threshold for the stacked Kraków→Kielce preview dropped from >4 to >3 (now 3.49) and its hard-coded odds/losses updated (0.4:1, −77/−14).
+
+Shared-engine conflict surface for the parallel threads: `lib/engine/assault.ts` and `lib/engine/supply.ts` (concentration + `assaultSupplyFromProvince`), `lib/engine/simultaneous.ts` (fall-back validation/attrition), `lib/engine/turn.ts` (applyMove, logistics lines), `lib/engine/victory.ts` (score bands, home warnings), plus small warning copy in `lib/ui/legal-targets.ts`, `lib/ui/order-warnings.ts`, `components/hud.tsx`, and the fixture threshold in `lib/gm/coach-eval/scenarios.ts`. `lib/ai/stavka.ts` is untouched.

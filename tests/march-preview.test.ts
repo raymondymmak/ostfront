@@ -13,11 +13,12 @@ describe("assessManeuvers", () => {
     const starved = assessManeuvers(state, [
       { type: "attack", from: "krakow", target: "kielce", units: ["g-kra-11"] },
     ])
-    expect(starved).toEqual({
-      ok: false,
-      summary: "The attack from Kraków cannot march: supply is 22 (need 30).",
-      hover: "Supply 22 < 30",
-    })
+    expect(starved.ok).toBe(false)
+    if (!starved.ok) {
+      expect(starved.summary).toMatch(/^The attack from Kraków cannot march: supply is 22 \(need 30\)\./)
+      expect(starved.summary).toMatch(/overcrowded/)
+      expect(starved.hover).toBe("Supply 22 < 30 · crowded")
+    }
 
     krakow.supply = 60
     const gap = assessManeuvers(state, [{ type: "move", unit: "g-kra-11", to: "warszawa" }])
@@ -70,7 +71,7 @@ describe("previewMarch", () => {
     const state = createInitialState()
     state.provinces.find((province) => province.id === "krakow")!.supply = 22
     const verdict = previewMarch(state, [], "krakow", "kielce", { unitId: "g-kra-11" })
-    expect(verdict).toEqual({ ok: false, hover: "Supply 22 < 30" })
+    expect(verdict).toEqual({ ok: false, hover: "Supply 22 < 30 · crowded" })
     expect(marchPreviewLine([-0.02, -0.63], [-0.11, -0.38], verdict)).toBeNull()
   })
 

@@ -1,4 +1,5 @@
 import { independentFormations, partyOf } from "@/lib/engine/echelon"
+import { describeSupplyProblem } from "@/lib/engine/supply"
 import { findProvince } from "@/lib/engine/turn"
 import type { GameState, Province } from "@/lib/types"
 import type { QueuedOrder } from "@/lib/orders"
@@ -68,6 +69,12 @@ export function queuedOrderRiskNotes(map: GameState, order: QueuedOrder): string
   const notes: string[] = []
   const supply = lowSupplyMarchWarning(from)
   if (supply) notes.push(supply)
+  // A frozen stack (ADR 023): say why, and that falling back is the way out.
+  if (from.controller === "central" && from.supply < 30 && order.kind === "move") {
+    notes.push(
+      `${describeSupplyProblem(from)} This fall-back move is allowed; the column will take straggler losses.`,
+    )
+  }
   if (
     from.depot === "central" &&
     order.kind !== "fortify" &&
@@ -80,12 +87,18 @@ export function queuedOrderRiskNotes(map: GameState, order: QueuedOrder): string
       from.units.filter((unit) => unit.faction === "central" && !departing.has(unit.id) && !claimed.has(unit.id)),
     )
     if (staying.length === 0) {
-      notes.push(`This order empties the ${provinceLabel(from.id)} depot. Leave a garrison unless you mean to abandon it.`)
+      notes.push(
+        from.id === "krakow"
+          ? `This order empties Kraków, your home city. If Russia holds it when the campaign closes, the campaign is a defeat — leave a garrison unless you mean to abandon it.`
+          : `This order empties the ${provinceLabel(from.id)} depot. Leave a garrison unless you mean to abandon it.`,
+      )
     } else {
       const strength = staying.reduce((sum, unit) => sum + unit.strength, 0)
       if (strength < THIN_DEPOT_STRENGTH) {
         notes.push(
-          `This order leaves a thin garrison at ${provinceLabel(from.id)} (${strength} strength). The depot may not hold if pressured.`,
+          from.id === "krakow"
+            ? `This order leaves a thin garrison at Kraków (${strength} strength), your home city. If Russia takes and holds it at the close, the campaign is a defeat.`
+            : `This order leaves a thin garrison at ${provinceLabel(from.id)} (${strength} strength). The depot may not hold if pressured.`,
         )
       }
     }

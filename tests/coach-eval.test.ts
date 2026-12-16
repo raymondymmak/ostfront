@@ -131,7 +131,7 @@ describe("coach eval harness", () => {
   it("hard-rule checker accepts a clean Socratic reply", () => {
     const surprise = COACH_EVAL_SCENARIOS.find((item) => item.id === "post-battle-surprise")!.build()
     const reply =
-      "What did you expect at Kielce? The chronicle shows fortnight 1 (2 May 1915) our assault from Kraków into Kielce failed at 0.7:1 if the Russians don't reinforce (roll 1); we lost 61, they lost 23."
+      "What did you expect at Kielce? The chronicle shows fortnight 1 (2 May 1915) our assault from Kraków into Kielce failed at 0.4:1 if the Russians don't reinforce (roll 1); we lost 77, they lost 14."
     const results = checkHardRules(reply, surprise.facts)
     expect(hardRulesPassed(results)).toBe(true)
   })

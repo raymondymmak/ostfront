@@ -10,7 +10,13 @@ import {
   pay,
   canAfford,
 } from "@/lib/engine/economy"
-import { decideFortnight, gradeLabel, noteCaptures } from "@/lib/engine/victory"
+import {
+  decideFortnight,
+  describeScore,
+  gradeLabel,
+  homeCityWarnings,
+  noteCaptures,
+} from "@/lib/engine/victory"
 import { assaultAttackPower, prongsFromIds } from "@/lib/engine/assault"
 import { defenderPower } from "@/lib/engine/combat"
 import {
@@ -20,7 +26,13 @@ import {
   standingUnits,
 } from "@/lib/engine/echelon"
 import { resolveManeuvers } from "@/lib/engine/simultaneous"
-import { decaySupplyModifier, defenderSupplyInProvince } from "@/lib/engine/supply"
+import {
+  decaySupplyModifier,
+  defenderSupplyInProvince,
+  describeSupplyProblem,
+  FALLBACK_MORALE_COST,
+  fallbackAttritionLoss,
+} from "@/lib/engine/supply"
 import { clamp, FACTION_LABEL, scenarioDate, signed } from "@/lib/format"
 import { fixedRollRng, makeRng, rollD6 } from "@/lib/rng"
 import type {
@@ -182,8 +194,8 @@ export function resolveTurn(
         province.rail.some((id) => changedIds.has(id))
       logistics.push(
         cut
-          ? `${province.name} is cut off this fortnight and drops below supply 30. Battles already fought used the supply at the start. Its formations cannot advance next fortnight.`
-          : `${province.name} drops below supply 30. Its formations cannot advance next fortnight.`,
+          ? `${province.name} is cut off this fortnight and drops below supply 30. Battles already fought used the supply at the start. Its formations cannot advance next fortnight. ${describeSupplyProblem(province)}`
+          : `${province.name} drops below supply 30. Its formations cannot advance next fortnight. ${describeSupplyProblem(province)}`,
       )
     }
   }
@@ -217,11 +229,33 @@ export function resolveTurn(
   logistics.push(...advanceBuilds(state))
 
   noteCaptures(state)
+
+  // Home-city warnings land the fortnight the ground changes hands (ADR 023),
+  // not only on the end screen.
+  for (const change of controlChanges) {
+    if (change.to === "russia" && homeCityWarnings(state).some((w) => w.provinceId === change.provinceId)) {
+      const warning = homeCityWarnings(state).find((w) => w.provinceId === change.provinceId)!
+      logistics.push(`HOME CITY LOST. ${warning.message}`)
+    } else if (change.from === "russia" && change.to === "central") {
+      const recaptured = homeCityWarnings(state).find((w) => w.provinceId === change.provinceId)
+      if (!recaptured) {
+        logistics.push(
+          `${change.name} is retaken. Hold it to the close: a home city lost in any earlier fortnight still rules out a Brilliant.`,
+        )
+      }
+    }
+  }
+  for (const warning of homeCityWarnings(state)) {
+    if (warning.level !== "threatened") continue
+    if (controlChanges.some((change) => change.provinceId === warning.provinceId)) continue
+    logistics.push(`HOME CITY AT RISK. ${warning.message}`)
+  }
+
   const decision = decideFortnight(state)
   if (decision) {
     state.result = decision
     logistics.push(
-      `The campaign ends: ${gradeLabel(decision.grade)}. ${decision.reason} Score ${decision.score}.`,
+      `The campaign ends: ${gradeLabel(decision.grade)}. ${decision.reason} ${describeScore(state, decision.grade, decision.captured)}`,
     )
   }
 
@@ -317,16 +351,28 @@ export function applyMove(
       `${unit.name} cannot enter ${destination.name}; it is held by ${FACTION_LABEL[destination.controller]}. Attack instead.`,
     )
   }
-  if (province.supply < 30) {
+  // Fall back (ADR 023): below supply 30 a move to a better-supplied friendly
+  // province is allowed and pays straggler attrition; anything else is refused.
+  const fallback = province.supply < 30 && destination.supply > province.supply
+  if (province.supply < 30 && !fallback) {
     return reject(
       proposal,
-      `${unit.name} cannot advance from ${province.name}: supply is ${province.supply} (need 30).`,
+      `${unit.name} cannot advance from ${province.name}: supply is ${province.supply} (need 30). ${describeSupplyProblem(province)}`,
     )
   }
 
   const party = partyOf(province.units, [unit.id])
   if (party.some((member) => usedUnits.has(member.id))) {
     return reject(proposal, `${unit.name} already has orders this fortnight.`)
+  }
+  let attrition = 0
+  if (fallback) {
+    for (const member of party) {
+      const loss = fallbackAttritionLoss(member.strength)
+      attrition += loss
+      member.strength -= loss
+      member.morale = clamp(member.morale + FALLBACK_MORALE_COST, 1, 100)
+    }
   }
   const leaving = new Set(party.map((member) => member.id))
   province.units = province.units.filter((item) => !leaving.has(item.id))
@@ -335,7 +381,11 @@ export function applyMove(
   return {
     proposal,
     status: "applied",
-    summary: `${unit.name} moves from ${province.name} to ${destination.name}.`,
+    summary:
+      `${unit.name} moves from ${province.name} to ${destination.name}.` +
+      (fallback
+        ? ` Falling back from supply ${province.supply}: stragglers cost ${attrition} strength.`
+        : ""),
   }
 }
 

@@ -4,7 +4,7 @@ Authoritative mechanics for the Gorlice–Tarnów scenario (2 May–11 July 1915
 
 ## What you do
 
-You give orders for your own formations: move along a friendly border, attack into an enemy province, fortify, or recruit. A map arrow, a neighbor button, or a formation chip dragged onto a neighbouring province all become the same orders. Chips appear when the map is zoomed in. A drop the resolver would refuse — no shared border, supply under 30, the formation already ordered or digging in — shows that province blocked, with a one-line reason such as `Supply 22 < 30`, and is not queued. The arrow is not drawn there. The chronicle still records what only the fortnight can decide: battles, retreats, and supply that changes during the turn. A unit may receive one order per turn, and a unit in a province with supply below 30 cannot advance or attack. Entering an enemy province is always an attack.
+You give orders for your own formations: move along a friendly border, attack into an enemy province, fortify, or recruit. A map arrow, a neighbor button, or a formation chip dragged onto a neighbouring province all become the same orders. Chips appear when the map is zoomed in. A drop the resolver would refuse — no shared border, supply under 30, the formation already ordered or digging in — shows that province blocked, with a one-line reason such as `Supply 22 < 30`, and is not queued. The arrow is not drawn there. The chronicle still records what only the fortnight can decide: battles, retreats, and supply that changes during the turn. A unit may receive one order per turn, and a unit in a province with supply below 30 cannot advance or attack. Its one way out is to fall back: a move to a neighbouring friendly province with higher supply is still allowed, at a straggler cost (below). Entering an enemy province is always an attack.
 
 Russia is played by Stavka, a rule-based staff. The rules engine is the source of truth. It accepts or rejects every proposal, then resolves the fortnight as one simultaneous turn. Stavka writes the Russian orders and the chronicle of the fortnight from the map as it stands when the fortnight opens. It does not see the Central Powers' orders. If a model key is set, the model may replace up to two diplomacy sentences. It does not order units, and it does not decide battles. With no key, the game plays the same way.
 
@@ -18,7 +18,7 @@ Both sides lock their orders from the same start-of-turn map. The order of the p
 
 1. **Digging, shocks, events, and the yards.** Entrenchments begun last fortnight finish first and raise fort level before this fortnight's battles. New fortify orders spend industry and tie up the garrison, but the level rises at the **start of the next fortnight**, not in the same battles. Game-master events share that ±20 unrest and supply budget and land before the battles. They never target Central Powers home soil. Both sides may dig. Recruiting is decided now but paid later, from the purse collected at the close, and the new formation still arrives when the fortnight closes.
 2. **Marches and attacks, together.** Every move and attack is checked against the map from step 1. A formation has one order. Then the battles are fought.
-3. **Supply, refit, victory.** Supply is traced again from the map after the marches. Income, refit, recruiting, and the grade of the fortnight come last. A depot or rail taken this fortnight does not feed or starve a battle that was already locked. It can drop a province under supply 30 for the next march. The chronicle says when a province was cut off this fortnight.
+3. **Supply, refit, victory.** Supply is traced again from the map after the marches. Income, refit, recruiting, and the grade of the fortnight come last. A depot or rail taken this fortnight does not feed or starve a battle that was already locked. It can drop a province under supply 30 for the next march. The chronicle says when a province drops below 30 and names the cause: crowded (its own garrison exceeds what the province can feed) or cut off (the network line to a friendly depot is broken).
 
 ### Conflict rules
 
@@ -60,6 +60,12 @@ Nine points are available. A Brilliant outranks the point totals: it needs all t
 
 Holding Lemberg, Lublin, and Rovno together ends the offensive early. On schedule, with Kraków held throughout, that is a Brilliant. Later, it is a Decisive.
 
+Warsaw and Kielce carry no victory points. Warsaw matters for its Russian depot and Kielce for position on the Lublin road, but neither scores: do not spend fortnights there expecting ★ VP.
+
+The end-of-campaign score always sits inside its grade's band — defeat −400…−101, draw −100…199, marginal 200…399, victory 400…599, decisive 600…899, brilliant 900…1300 — so a defeat can never outscore a draw. Within the band, score is the grade base plus 10 per victory point held, plus 15 per fortnight closed early, minus 1 per 5 Central Powers strength lost (capped at 90). The chronicle prints that arithmetic on the closing line. An idle campaign still ends as a draw, but at the bottom of the draw band: it earns no VP or speed bonus, and Stavka will usually take ground while you wait.
+
+If Kraków falls, the HUD flags it and the chronicle logs `HOME CITY LOST` that same fortnight — not at the end. If Kraków is left thinly held (under about a corps), the HUD warns `Kraków is thinly held` before Russia can take it. Retake Kraków before 11 July or the campaign ends in defeat, whatever the eastern score says.
+
 Lemberg fell on 22 June 1915, inside the fortnight of 13 June. Rovno did not fall in 1915. Kielce is the Russian shoulder and is not an objective. Teschen, where the Austro-Hungarian high command sat, is not a second home: it can be reached from Kielce through Katowice.
 
 ## Concentric attacks and combat
@@ -68,9 +74,13 @@ Two or more of your provinces attacking the same target in the same fortnight ar
 
 If two or more prongs attack and the defender has no friendly neighbor left at the start of the turn, the attack is an encirclement: the defender loses an extra 18 percent, and the remnants cannot retreat.
 
+Mass counts only where it can be fed. Strength sent into one assault from a single province beyond what that province can supply (its garrison capacity) fights at reduced weight — the excess counts at 30%. Your depot's bulk-ration floor likewise covers only the garrison the province can feed. Splitting the same strength across two or three launch provinces avoids the discount entirely, because each prong draws on its own supply. That is why the whole Kraków stack attacking Lemberg alone is weaker than it looks (about 0.8:1 at the opening), while a converging attack from Kraków, Stanislav and Bukovina is stronger.
+
 A single attack uses the same combat, without the flank multiplier. Strength, morale, arm, terrain, forts, and supply all count, and a seeded die between 0.82 and 1.17 decides the margin. The attacker wins when attack times that die, divided by defense, is at least 1. Defense is counted as at least 8. An empty province is occupied without a fight, unless the other side is marching in too, in which case both bounce. Defenders who are not encircled retreat to the friendly neighbor with the most supply that is still friendly after this fortnight's other battles. Supply and forts used in the battle are the values after digging and before the marches.
 
 Terrain defense is plains 1, forest 1.2, urban 1.18, marsh 1.35, and mountain 1.48. Each fort level adds 14 percent. Artillery is stronger on the attack and against forts, and slightly weaker in defense. Cavalry is better on the plains and worse in forest, marsh, and mountain. A defender cut off from its depots still fights, at 30 percent supply. An attacker in the same position fights at 15 percent.
+
+A province below supply 30 also freezes its income and its refits, but it is not a death sentence. A formation there may fall back to a neighbouring friendly province with higher supply. The column straggles: it loses 12 percent of its strength and some morale on the march (never below fighting strength from straggling alone). Attacks still need supply 30, and moving sideways to an equally starved province is refused — the refusal names the cause (crowded or cut off) so you can tell a dispersal problem from a broken supply line.
 
 ## Stavka
 
