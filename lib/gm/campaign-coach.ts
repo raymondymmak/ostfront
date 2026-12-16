@@ -2,6 +2,7 @@ import { CATALOG_BY_ID } from "@/lib/data/catalog"
 import { scenarioSpec } from "@/lib/data/objectives"
 import { formatDate } from "@/lib/format"
 import {
+  asksForGenericCandidate,
   bestCandidateAttack,
   candidateAttackForQuestion,
   collectMentionedProvinceIds,
@@ -1784,6 +1785,18 @@ function rulesQuestionReply(
     }
   }
 
+  if (/\bwho won\b|\bwon the war\b|\bwin the war\b|\blost the war\b|\bwar\b[^.!?]{0,24}\b(?:over|ended|over )|\b(?:over|end)\b[^.!?]{0,16}\bwar\b/i.test(latest)) {
+    const nextBit = situation.next
+      ? `; the next object is ${situation.next.name} by ${situation.next.date}`
+      : ""
+    return {
+      reply: `No verdict yet — this campaign runs ${situation.length} fortnights and eastern points stand at ${situation.captured} of ${situation.available}${nextBit}. Ask about a province, your queued arrows, or the last battle.`,
+      followUp: null,
+      highlights: [{ uiId: "ohl-toggle" }],
+      stance: "brief",
+    }
+  }
+
   const asksSafe =
     /safe|empty|unguarded|can i leave|leave (?:it|that|this|.+){0,30}(?:empty|alone|unguarded)|defend|invade|attacked|hold out|survive/.test(
       lower,
@@ -1924,6 +1937,11 @@ function rulesQuestionReply(
     }
   }
 
+  // Unknown/nonexistent entities never get a guessed column's figure.
+  if (hasUnknownPlaceWord(map, latest)) {
+    return groundedRedirectReply(map, situation, queued)
+  }
+
   // Odds/attack questions: quote the candidate preview honoring every named
   // pin (origin, target, formation) — never substitute another origin's
   // number. Unpinnable named candidates get a can't-isolate reply; odds-shaped
@@ -1968,10 +1986,20 @@ function rulesQuestionReply(
       stance: "probe",
     }
   }
-  if (!queuedAttacks.length && /odds|chance|can i attack|should i attack|attack|take|strike|march on/.test(lower)) {
-    if (hasUnknownPlaceWord(map, latest)) {
-      return groundedRedirectReply(map, situation, queued)
+  if (
+    !questionCandidate &&
+    /attack|odds|take|strike/.test(lower) &&
+    /\bthem\b/.test(lower) &&
+    !lastMentionedProvinceId(map, messages)
+  ) {
+    return {
+      reply: `I can't isolate what "them" refers to on this map. Name the target province — or ask for the best candidate outright — and I'll read that column's own figure.`,
+      followUp: null,
+      highlights: [{ uiId: "tab-orders" }],
+      stance: "brief",
     }
+  }
+  if (!queuedAttacks.length && asksForGenericCandidate(map, latest)) {
     const candidate = bestCandidateAttack(map)
     if (candidate) {
       const fromName = provinceLabel(candidate.fromId)
