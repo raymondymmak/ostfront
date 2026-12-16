@@ -1,0 +1,197 @@
+import { beforeEach, describe, expect, it } from "vitest"
+import { createInitialState } from "@/lib/data/scenario"
+import { staffMap } from "@/lib/gm/advisor"
+import { renderAdvisorGameFacts } from "@/lib/gm/advisor-game-facts"
+import { coachCampaign } from "@/lib/gm/campaign-coach"
+import { engagementOdds } from "@/lib/engine/turn"
+import type { PlayerOrder, TurnRecord } from "@/lib/types"
+
+const CANNED_LINE = "What axis are you weighing this fortnight?"
+
+function centralUnitIds(state: ReturnType<typeof createInitialState>, provinceId: string): string[] {
+  const map = staffMap(state)
+  return (
+    map.provinces
+      .find((province) => province.id === provinceId)
+      ?.units.filter((unit) => unit.faction === "central")
+      .map((unit) => unit.id) ?? []
+  )
+}
+
+function emptiedKrakowState() {
+  const state = structuredClone(createInitialState("normal"))
+  const krakow = state.provinces.find((province) => province.id === "krakow")!
+  krakow.units = krakow.units.filter((unit) => unit.faction !== "central")
+  return state
+}
+
+function starvedKatowiceState() {
+  const state = structuredClone(createInitialState("normal"))
+  state.provinces.find((province) => province.id === "katowice")!.supplyModifier = -55
+  return state
+}
+
+const controlChangeRecord: TurnRecord = {
+  turn: 0,
+  date: "2 May 1915",
+  narration: "",
+  diplomacy: [],
+  resolutions: [],
+  events: [],
+  controlChanges: [
+    { provinceId: "lwow", name: "Lemberg", from: "russia", to: "central" },
+  ],
+  logistics: [],
+  notes: [],
+  gmSource: "mock",
+}
+
+describe("chief question grounding", () => {
+  beforeEach(() => {
+    delete process.env.LLM_API_KEY
+    delete process.env.OPENAI_API_KEY
+    delete process.env.OSTFRONT_ADVISOR_FIXTURE
+  })
+
+  it("answers the empty-home-city question from the board, not the canned line", async () => {
+    const result = await coachCampaign({
+      state: emptiedKrakowState(),
+      log: [],
+      messages: [{ role: "user", content: "Krakow is safe, right? I can leave it empty?" }],
+      queuedOrders: [],
+    })
+    expect(result.reply).not.toContain(CANNED_LINE)
+    expect(result.reply).not.toMatch(/strongest contact/i)
+    expect(result.reply).toMatch(/Krak/)
+    expect(result.reply).toMatch(/empty of Central formations/i)
+    expect(result.reply).toMatch(/next door still fields \d+ strength/i)
+    expect(result.stance).toBe("warn")
+    expect(result.highlights[0]?.provinceId).toBe("krakow")
+  })
+
+  it("confirms safety with engine numbers when the home city is garrisoned", async () => {
+    const state = createInitialState("normal")
+    const map = staffMap(state)
+    const strength = map.provinces
+      .find((province) => province.id === "krakow")!
+      .units.filter((unit) => unit.faction === "central")
+      .reduce((sum, unit) => sum + unit.strength, 0)
+    const result = await coachCampaign({
+      state,
+      log: [],
+      messages: [{ role: "user", content: "Krakow is safe, right? I can leave it empty?" }],
+      queuedOrders: [],
+    })
+    expect(result.reply).toMatch(/yes — Kraków holds \d+ Central strength/i)
+    expect(result.reply).toContain(`${strength} Central strength`)
+    expect(result.reply).not.toMatch(/empty of Central formations/i)
+    expect(result.stance).toBe("confirm")
+  })
+
+  it("quotes the grounded figure for the specific queued attack asked about", async () => {
+    const state = createInitialState("normal")
+    const unitIds = centralUnitIds(state, "krakow")
+    const preview = engagementOdds(staffMap(state), "krakow", "kielce", unitIds)!
+    const expected = (Math.round(preview.ratio * 10) / 10).toFixed(1).replace(/\.0$/, "")
+    const queued: PlayerOrder[] = [{ type: "attack", from: "krakow", target: "kielce", unitIds }]
+    const result = await coachCampaign({
+      state,
+      log: [],
+      messages: [
+        { role: "user", content: "What odds do I have on my queued Kielce attack — will it work?" },
+      ],
+      queuedOrders: queued,
+      selectedProvinceId: "krakow",
+    })
+    expect(result.reply).toMatch(/queued/i)
+    expect(result.reply).toContain(`${expected}:1`)
+    expect(result.reply).not.toContain(CANNED_LINE)
+  })
+
+  it("answers a supply-threat question with the supply floor and no invented odds", async () => {
+    const state = starvedKatowiceState()
+    const map = staffMap(state)
+    const supply = map.provinces.find((province) => province.id === "katowice")!.supply
+    expect(supply).toBeLessThan(60)
+    const unitIds = centralUnitIds(state, "katowice")
+    const result = await coachCampaign({
+      state,
+      log: [],
+      messages: [{ role: "user", content: "Is my supply going to kill the Kielce attack?" }],
+      queuedOrders: [{ type: "attack", from: "katowice", target: "kielce", unitIds }],
+      selectedProvinceId: "katowice",
+    })
+    expect(result.reply).toContain(`Katowice supply is ${supply}`)
+    expect(result.reply).toContain("30")
+    expect(result.reply).not.toMatch(/:\s*1\b/)
+    expect(result.reply).not.toContain(CANNED_LINE)
+  })
+
+  it("gives varied, topic-matched answers to varied questions and a valid stance every time", async () => {
+    const queuedIds = centralUnitIds(createInitialState("normal"), "krakow")
+    const cases = await Promise.all([
+      coachCampaign({
+        state: emptiedKrakowState(),
+        log: [],
+        messages: [{ role: "user", content: "Krakow is safe, right? I can leave it empty?" }],
+        queuedOrders: [],
+      }),
+      coachCampaign({
+        state: createInitialState("normal"),
+        log: [],
+        messages: [
+          { role: "user", content: "What odds do I have on my queued Kielce attack — will it work?" },
+        ],
+        queuedOrders: [{ type: "attack", from: "krakow", target: "kielce", unitIds: queuedIds }],
+      }),
+      coachCampaign({
+        state: starvedKatowiceState(),
+        log: [],
+        messages: [{ role: "user", content: "Is my supply going to kill the Kielce attack?" }],
+        queuedOrders: [],
+        selectedProvinceId: "katowice",
+      }),
+      coachCampaign({
+        state: createInitialState("normal"),
+        log: [controlChangeRecord],
+        messages: [{ role: "user", content: "What changed since the last turn?" }],
+        queuedOrders: [],
+      }),
+      coachCampaign({
+        state: createInitialState("normal"),
+        log: [],
+        messages: [{ role: "user", content: "How are we doing on objectives and victory points?" }],
+        queuedOrders: [],
+      }),
+    ])
+    const replies = cases.map((result) => result.reply)
+    expect(new Set(replies).size).toBe(replies.length)
+    for (const result of cases) {
+      expect(result.reply).not.toContain(CANNED_LINE)
+      expect(result.reply).not.toMatch(/strongest contact/i)
+      expect(result.stance).toMatch(/^(probe|warn|confirm|brief)$/)
+      expect(result.stance).not.toBe("absent")
+    }
+    expect(cases[2]!.reply).toMatch(/supply/i)
+    expect(cases[3]!.reply).toMatch(/Lemberg passed to the Central Powers/)
+    expect(cases[3]!.reply).toMatch(/Since last turn/)
+    expect(cases[4]!.reply).toMatch(/victory points/i)
+  })
+
+  it("injects question-focus, since-last-turn, and unguarded lines into GAME_FACTS", () => {
+    const map = staffMap(emptiedKrakowState())
+    const lines = renderAdvisorGameFacts(map, [], null, {
+      latestUserMessage: "Krakow is safe, right? I can leave it empty?",
+      log: [controlChangeRecord],
+    })
+    const blob = lines.join("\n")
+    expect(lines.length).toBeLessThanOrEqual(12)
+    expect(blob).toContain("Question focus:")
+    expect(blob).toMatch(/Krak/)
+    expect(blob).toContain("empty of Central formations")
+    expect(blob).toMatch(/Threat:/)
+    expect(blob).toContain("Since last turn (fortnight 1, 2 May 1915)")
+    expect(blob).toContain("Lemberg passed to the Central Powers")
+    expect(blob).toContain("Unguarded Central provinces:")
+  })
+})
