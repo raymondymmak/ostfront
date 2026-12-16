@@ -159,7 +159,7 @@ export function SvgMap({
     // Click (down+up on the same province): arm, queue from an armed origin,
     // or disarm when the armed province is clicked again. An origin with a
     // queued order is no longer armed; an illegal target click re-arms.
-    const armed = armedClickOrigin(clickOriginRef.current, orders)
+    const armed = armedClickOrigin(clickOriginRef.current, orders, selectedId)
     const result = clickProvince({ pendingId: armed }, target)
     const legalOrder =
       result.action === "order" && previewMarch({ provinces, treasury }, orders, result.from, result.to).ok

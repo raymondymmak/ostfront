@@ -32,7 +32,11 @@ export function clearedClickOrder(): ClickOrderState {
 export function armedClickOrigin(
   pendingId: string | null,
   queuedOrders: readonly { from: string }[],
+  selectedId?: string | null,
 ): string | null {
   if (!pendingId) return null
+  // Arming always selects its origin; a stale armed id from before a
+  // reload/selection change (selectedId no longer matches) is not armed.
+  if (selectedId !== undefined && selectedId !== pendingId) return null
   return queuedOrders.some((order) => order.from === pendingId) ? null : pendingId
 }

@@ -412,7 +412,7 @@ export function WarMap({
           // Click (no drag travel): first click arms the origin, second queues.
           // An origin with a queued order is no longer armed; a click on a
           // province the armed origin cannot legally order simply re-arms.
-          const armed = armedClickOrigin(clickOriginRef.current, propsRef.current.orders)
+          const armed = armedClickOrigin(clickOriginRef.current, propsRef.current.orders, propsRef.current.selectedId)
           const result = clickProvince({ pendingId: armed }, target)
           const board = { provinces: propsRef.current.provinces, treasury: propsRef.current.treasury }
           const legalOrder =
@@ -609,7 +609,7 @@ export function WarMap({
   }, [encirclementRiskIds, provinces])
 
   // Leaving order mode disarms the click origin (derived, no effect needed).
-  const shownClickOriginId = orderMode ? armedClickOrigin(clickOriginId, orders) : null
+  const shownClickOriginId = orderMode ? armedClickOrigin(clickOriginId, orders, selectedId) : null
 
   useEffect(() => {
     const map = mapRef.current
