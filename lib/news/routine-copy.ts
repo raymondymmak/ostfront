@@ -14,8 +14,45 @@ function compressRoutineLine(line: string): string {
   return trimmed
 }
 
-function linesFromRecord(record: TurnRecord): string[] {
-  const rows: string[] = []
+/** Battle rows carry the compact loss line; the timeline styles them prominent. */
+export function isBattleRoutineLine(line: string): boolean {
+  return /Ours −\d+/.test(line)
+}
+
+/** Supply notices are the spam-prone family collapsed by `routineLog`. */
+export function isSupplyRoutineLine(line: string): boolean {
+  return !isBattleRoutineLine(line) && /supply|cut off/i.test(line)
+}
+
+function supplyFamily(line: string): string {
+  if (/over supply/i.test(line)) return "over"
+  if (/below supply/i.test(line)) return "below"
+  if (/cut off/i.test(line)) return "cutoff"
+  return "supply"
+}
+
+function categorizedLines(record: TurnRecord): { battles: string[]; other: string[]; supply: string[] } {
+  const battles: string[] = []
+  const other: string[] = []
+  const supply: string[] = []
+  const seen = new Set<string>()
+  const push = (line: string) => {
+    if (seen.has(line)) return
+    seen.add(line)
+    if (isBattleRoutineLine(line)) battles.push(line)
+    else if (isSupplyRoutineLine(line)) supply.push(line)
+    else other.push(line)
+  }
+  for (const item of record.resolutions) {
+    if (item.status !== "applied") continue
+    if (item.battle) {
+      push(battleRoutineLine(item.battle, item.summary))
+      continue
+    }
+    if (/income|treasury|raised|arrives|build/i.test(item.summary)) {
+      push(compressRoutineLine(item.summary))
+    }
+  }
   for (const line of record.logistics) {
     if (
       /collect \d+ manpower/i.test(line) ||
@@ -23,44 +60,64 @@ function linesFromRecord(record: TurnRecord): string[] {
       /refit/i.test(line) ||
       /supply|cut off|revolt|exceeds supply capacity|drops below supply/i.test(line)
     ) {
-      rows.push(compressRoutineLine(line))
+      push(compressRoutineLine(line))
     }
   }
-  for (const item of record.resolutions) {
-    if (item.status !== "applied") continue
-    if (item.battle) {
-      rows.push(battleRoutineLine(item.battle, item.summary))
-      continue
-    }
-    if (/income|treasury|raised|arrives|build/i.test(item.summary)) {
-      rows.push(compressRoutineLine(item.summary))
-    }
-  }
-  return rows
+  return { battles, other, supply }
 }
 
-/** Compact, deduped routine rows for one fortnight. */
+const MAX_SUPPLY_PER_FAMILY = 2
+const MAX_BATTLES = 6
+const MAX_ROWS = 8
+
+/**
+ * Compact routine rows for one fortnight: battles first (never pushed out
+ * by supply spam), then income/other, then supply notices collapsed to at
+ * most two per family with a single "+N more supply notices" summary.
+ */
 export function routineLog(record: TurnRecord): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const line of linesFromRecord(record)) {
-    if (seen.has(line)) continue
-    seen.add(line)
+  const { battles, other, supply } = categorizedLines(record)
+  const out: string[] = [...battles.slice(0, MAX_BATTLES)]
+  for (const line of other) {
+    if (out.length >= MAX_ROWS) break
     out.push(line)
   }
-  return out.slice(0, 8)
+  const perFamily = new Map<string, number>()
+  let collapsed = 0
+  for (const line of supply) {
+    const family = supplyFamily(line)
+    const count = perFamily.get(family) ?? 0
+    if (count >= MAX_SUPPLY_PER_FAMILY) {
+      collapsed += 1
+      continue
+    }
+    perFamily.set(family, count + 1)
+    if (out.length < MAX_ROWS) out.push(line)
+    else collapsed += 1
+  }
+  if (collapsed > 0 && out.length < MAX_ROWS) {
+    out.push(`+${collapsed} more supply notice${collapsed === 1 ? "" : "s"} this fortnight`)
+  }
+  return out.slice(0, MAX_ROWS)
 }
 
 export type RoutineGroup = { turn: number; date: string; lines: string[] }
 
-/** All fortnights, newest first, for the Log drawer. */
+/**
+ * All fortnights, newest first, for the Log drawer. A supply notice already
+ * shown in an earlier fortnight is not repeated in later ones (battles are
+ * never deduped across turns).
+ */
 export function routineLogByTurn(log: TurnRecord[]): RoutineGroup[] {
-  return [...log]
-    .reverse()
-    .map((record) => ({
-      turn: record.turn,
-      date: record.date,
-      lines: routineLog(record),
-    }))
-    .filter((group) => group.lines.length > 0)
+  const seenSupply = new Set<string>()
+  const chronological = [...log].map((record) => {
+    const lines = routineLog(record).filter((line) => {
+      if (!isSupplyRoutineLine(line)) return true
+      if (seenSupply.has(line)) return false
+      seenSupply.add(line)
+      return true
+    })
+    return { turn: record.turn, date: record.date, lines }
+  })
+  return chronological.reverse().filter((group) => group.lines.length > 0)
 }

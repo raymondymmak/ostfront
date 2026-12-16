@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid coach request." }, { status: 400 })
   }
 
-  const { lessonId, variant, orders, reasoning, prediction, priorAttemptId } = parsed.data
+  const { lessonId, variant, difficulty, orders, reasoning, prediction, priorAttemptId } = parsed.data
   const outcome = await teachCoachBeforeResolve(
     lessonId,
     variant,
@@ -40,6 +40,7 @@ export async function POST(request: Request) {
     reasoning,
     prediction,
     priorAttemptId,
+    difficulty,
   )
 
   if (outcome.blocked) {

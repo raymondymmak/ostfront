@@ -242,6 +242,41 @@ export function installWarMapLayers(map: maplibregl.Map, backdropOwnerColors: Re
       ],
     },
   })
+  // Live front emphasis (UI only): subtle outline on the contact line and a
+  // warmer edge on threatened provinces. Fills/lenses and drag are untouched.
+  map.addLayer({
+    id: "front-outline",
+    type: "line",
+    source: "provinces",
+    paint: {
+      "line-color": [
+        "case",
+        ["boolean", ["feature-state", "threatened"], false],
+        "#b86b14",
+        ["boolean", ["feature-state", "nextObjective"], false],
+        "#8a6d2f",
+        "#2a2118",
+      ],
+      "line-width": [
+        "case",
+        ["boolean", ["feature-state", "threatened"], false],
+        2.6,
+        ["boolean", ["feature-state", "nextObjective"], false],
+        2.2,
+        ["boolean", ["feature-state", "front"], false],
+        1.9,
+        0,
+      ],
+      "line-opacity": [
+        "case",
+        ["boolean", ["feature-state", "front"], false],
+        0.75,
+        ["boolean", ["feature-state", "nextObjective"], false],
+        0.8,
+        0,
+      ],
+    },
+  })
   map.addLayer({
     id: "target-outline",
     type: "line",

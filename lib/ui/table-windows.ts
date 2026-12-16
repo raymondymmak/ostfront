@@ -192,10 +192,54 @@ export function ensurePaperZ(z: number): number {
   return Math.max(PAPER_Z_FLOOR, z)
 }
 
+function rectOf(item: TableWindowState): { x: number; y: number; w: number; h: number } {
+  const hint = TABLE_WINDOW_SIZE_HINTS[item.id]
+  return {
+    x: item.x,
+    y: item.y,
+    w: item.width ?? hint.w,
+    h: item.height ?? hint.h,
+  }
+}
+
+function rectsOverlapStrict(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number },
+): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/**
+ * Opening a paper must not bury the Orders paper (its formation checkboxes
+ * and Close-the-fortnight button). Nudge a newly opened paper that overlaps
+ * Orders to its left, or below it when there is no room on the left.
+ */
+export function nudgeOpenedWindowOffOrders(
+  windows: TableWindowState[],
+  id: TableWindowId,
+): TableWindowState[] {
+  if (id === "orders") return windows
+  const target = windows.find((item) => item.id === id)
+  const orders = windows.find((item) => item.id === "orders")
+  if (!target?.open || !orders?.open) return windows
+  const t = rectOf(target)
+  const o = rectOf(orders)
+  if (!rectsOverlapStrict(t, o)) return windows
+  const gap = 8
+  const leftX = o.x - t.w - gap
+  const next =
+    leftX >= TABLE_WINDOW_MARGIN
+      ? { x: leftX, y: target.y }
+      : { x: TABLE_WINDOW_MARGIN, y: o.y + o.h + gap }
+  return windows.map((item) => (item.id === id ? { ...item, ...next } : item))
+}
+
 /** Raise z and ensure open. */
 export function focusWindow(windows: TableWindowState[], id: TableWindowId): TableWindowState[] {
   const z = nextZ(windows)
-  return windows.map((item) => (item.id === id ? { ...item, open: true, z } : item))
+  const wasOpen = windows.find((item) => item.id === id)?.open ?? false
+  const focused = windows.map((item) => (item.id === id ? { ...item, open: true, z } : item))
+  return wasOpen ? focused : nudgeOpenedWindowOffOrders(focused, id)
 }
 
 export function closeWindow(windows: TableWindowState[], id: TableWindowId): TableWindowState[] {

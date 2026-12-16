@@ -50,7 +50,7 @@ export async function POST(request: Request) {
     )
   }
 
-  const { lessonId, variant, orders, reasoning, prediction, selectedProvinceIds, priorAttemptId } =
+  const { lessonId, variant, difficulty, orders, reasoning, prediction, selectedProvinceIds, priorAttemptId } =
     parsed.data
   try {
     const result = await teachResolveTurn(
@@ -61,6 +61,7 @@ export async function POST(request: Request) {
       prediction,
       selectedProvinceIds,
       priorAttemptId,
+      difficulty,
     )
     return Response.json({
       ...result,
