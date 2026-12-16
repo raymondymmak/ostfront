@@ -1630,29 +1630,64 @@ function rulesExplainSelectedProvince(
   }
 }
 
-const KNOWN_QUESTION_WORDS = new Set([
-  "what", "when", "where", "why", "how", "who", "which", "can", "could", "should", "would",
-  "does", "did", "any", "anything", "else", "more", "news", "status", "situation", "update",
-  "safe", "empty", "hold", "holds", "held", "attack", "odds", "chance", "supply", "starve",
-  "starved", "plan", "plans", "queue", "queued", "order", "orders", "move", "march",
-  "fortify", "dig", "recruit", "province", "provinces", "battle", "last", "chronicle",
-  "review", "result", "lost", "win", "won", "loss", "losses", "objective", "objectives",
-  "victory", "points", "score", "winning", "turn", "fortnight", "campaign", "end", "next",
-  "change", "changed", "happened", "since", "mean", "explain", "tell", "about", "strongest",
-  "best", "weakest", "strong", "there", "here", "home", "city", "garrison", "defend",
+/**
+ * Content words that tie a message to this campaign/board. Pure function and
+ * interrogative words ("what", "tell", "about", "should"…) deliberately do
+ * NOT count: "What's the weather in Paris?" and "tell me a joke about cats"
+ * are fluent English with zero map relevance and must redirect, not fall
+ * through to a canned contact line. Acknowledgment words count so short
+ * affirmations ("Sounds good, thanks") still reach the queued-plan flow.
+ */
+const RELEVANT_QUESTION_WORDS = new Set([
+  "safe", "empty", "hold", "holds", "held", "attack", "attacks", "odds", "chance", "supply",
+  "starve", "starved", "plan", "plans", "queue", "queued", "order", "orders", "move",
+  "march", "fortify", "dig", "recruit", "province", "provinces", "battle", "battles",
+  "last", "chronicle", "review", "result", "lost", "win", "won", "loss", "losses",
+  "objective", "objectives", "victory", "points", "score", "winning", "turn", "fortnight",
+  "campaign", "end", "next", "change", "changed", "happened", "since", "explain",
+  "strongest", "best", "weakest", "strong", "home", "city", "garrison", "defend",
   "leave", "unguarded", "take", "capture", "reach", "reachable", "border", "neighbor",
   "neighbors", "neighbour", "neighbours", "enemy", "russian", "russia", "central", "rail",
-  "rails", "treasury", "manpower", "industry", "strength", "morale", "depot", "encircle",
-  "surround", "retreat", "reinforce", "help", "advice", "advise", "think", "make", "look",
-  "sound", "work", "good", "ready", "you", "your", "survive", "invade", "invaded",
+  "rails", "railway", "railways", "treasury", "manpower", "industry", "strength", "morale",
+  "depot", "encircle", "surround", "retreat", "reinforce", "sound", "sounds", "work",
+  "ready", "survive", "invade", "invaded", "yes", "yep", "yeah", "okay", "sure", "agreed",
+  "thanks", "thank", "great", "perfect", "understood", "continue", "proceed", "good",
 ])
 
-/** True when the latest message has no recognizable map/game vocabulary at all. */
-function isUnreadableQuestion(text: string, mentionedIds: string[]): boolean {
-  if (!text.trim() || mentionedIds.length) return false
+function hasRelevantQuestionWord(text: string): boolean {
   const words = text.toLowerCase().match(/[\p{L}]{3,}/gu) ?? []
-  if (!words.length) return true
-  return !words.some((word) => KNOWN_QUESTION_WORDS.has(word))
+  return words.some((word) => RELEVANT_QUESTION_WORDS.has(word))
+}
+
+/**
+ * True when the latest message is gibberish or off-topic English: no named
+ * province, no campaign-relevant content word, and no relevant earlier turn
+ * it could be an elliptical follow-up to.
+ */
+function isUnreadableQuestion(
+  text: string,
+  mentionedIds: string[],
+  messages: AdvisorChatMessage[] = [],
+): boolean {
+  if (!text.trim() || mentionedIds.length) return false
+  if (hasRelevantQuestionWord(text)) return false
+  // Short elliptical follow-ups ("And then?", "Why?") still belong to an
+  // earlier relevant exchange; full off-topic sentences redirect regardless
+  // of what was asked before them.
+  const wordCount = (text.match(/[\p{L}]{2,}/gu) ?? []).length
+  if (wordCount > 3) return true
+  let lastUserAt = -1
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]!.role === "user") {
+      lastUserAt = i
+      break
+    }
+  }
+  const priorText = messages
+    .filter((_, index) => index !== lastUserAt)
+    .map((message) => message.content)
+    .join("\n")
+  return !hasRelevantQuestionWord(priorText)
 }
 
 /**
@@ -1889,7 +1924,7 @@ function rulesQuestionReply(
     }
   }
 
-  if (isUnreadableQuestion(latest, mentioned)) {
+  if (isUnreadableQuestion(latest, mentioned, messages)) {
     const homeId =
       scenarioSpec(map.scenario).objectives.find((objective) => objective.side === "home")?.id ?? null
     const home = homeId ? findProvince(map, homeId) : null
