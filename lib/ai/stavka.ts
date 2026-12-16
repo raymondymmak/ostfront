@@ -459,11 +459,14 @@ function planReserveMoves(
     const units = garrisonUnits(province).filter((unit) => !used.has(unit.id))
     let spare = spareUnits(state, province, units)
     if (!spare.length && canEmptyShoulder(state, province)) {
-      // A lone shoulder corps marches when it cannot hold its own ground
-      // anyway, or when its province is quiet — never out of the middle
-      // band where it is the only thing keeping the province Russian.
+      // A lone shoulder corps marches as a reserve when its province is
+      // quiet — never out of the middle band where it is the only thing
+      // keeping the province Russian. On Hard it also marches when it
+      // cannot hold its own ground anyway; on Easy/Normal a threatened
+      // sole garrison stays put, exactly as the lone-attack guard treats
+      // it — marching to Lublin must not abandon a threatened Kielce.
       const threat = threatRatio(state, province)
-      if (threat >= 0.9 || threat < 0.4) spare = units
+      if (threat < 0.4 || (difficulty === "hard" && threat >= 0.9)) spare = units
     }
     if (!spare.length) continue
     const unit = [...spare].sort((a, b) => a.strength - b.strength || a.id.localeCompare(b.id))[0]

@@ -75,12 +75,23 @@ describe("Stavka seeded openings", () => {
 })
 
 describe("Stavka shoulder corps", () => {
-  it("marches the lone Kielce corps to threatened Lublin instead of sitting on it", () => {
+  it("marches the lone Kielce corps to threatened Lublin when Kielce itself is quiet", () => {
+    // Kraków (90) threatens Lublin but does not border Kielce, so Kielce's
+    // own threat is zero and the reserve march is allowed.
     const state = board([
       province({
         id: "kielce",
-        neighbors: ["krakow", "lublin"],
+        neighbors: ["lublin", "warszawa"],
         units: [unit({ id: "kie", strength: 36 })],
+      }),
+      province({
+        id: "warszawa",
+        neighbors: ["kielce"],
+        depot: "russia",
+        units: [
+          unit({ id: "w1", strength: 35 }),
+          unit({ id: "w2", strength: 35 }),
+        ],
       }),
       province({
         id: "lublin",
@@ -93,7 +104,7 @@ describe("Stavka shoulder corps", () => {
         id: "krakow",
         owner: "central",
         controller: "central",
-        neighbors: ["kielce", "lublin"],
+        neighbors: ["lublin"],
         units: [unit({ id: "big", faction: "central", strength: 90 })],
       }),
     ])
@@ -410,11 +421,13 @@ describe("Stavka fortification discipline", () => {
 
 describe("Stavka lone Kielce under threat", () => {
   function threatenedKielce(difficulty: Difficulty) {
+    // Turn 2 so Easy reserve moves are also in scope. Lublin gives the
+    // reserve planner a goal Kielce could march to — the guard must stop it.
     return board(
       [
         province({
           id: "kielce",
-          neighbors: ["katowice", "krakow"],
+          neighbors: ["katowice", "krakow", "lublin"],
           units: [unit({ id: "kie", strength: 36 })],
         }),
         province({
@@ -434,14 +447,23 @@ describe("Stavka lone Kielce under threat", () => {
           neighbors: ["kielce"],
           units: [],
         }),
+        province({
+          id: "lublin",
+          neighbors: ["kielce"],
+          terrain: "urban",
+          fort: 2,
+          units: [unit({ id: "lub", strength: 58 })],
+        }),
       ],
       difficulty,
+      2,
     )
   }
 
-  it("does not abandon threatened Kielce to take empty Kraków on any difficulty", () => {
-    // Easy/Normal: the lone-corps guard (threat ≥ 0.9) blocks it. Hard: the
-    // threatened-front rule blocks it — Kielce may only strike Katowice.
+  it("does not abandon threatened Kielce — by attack or reserve march — on any difficulty", () => {
+    // Easy/Normal: the lone-corps guard (threat ≥ 0.9) blocks both the
+    // Kraków attack and the reserve march to Lublin. Hard: the
+    // threatened-front rule blocks both — Kielce may only strike Katowice.
     for (const difficulty of ["easy", "normal", "hard"] as const) {
       const proposals = stavkaTurn(threatenedKielce(difficulty)).proposals
       expect(
