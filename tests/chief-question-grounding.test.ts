@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { createInitialState } from "@/lib/data/scenario"
 import { staffMap } from "@/lib/gm/advisor"
-import { renderAdvisorGameFacts } from "@/lib/gm/advisor-game-facts"
+import {
+  bestCandidateAttack,
+  factionStrength,
+  renderAdvisorGameFacts,
+} from "@/lib/gm/advisor-game-facts"
 import { coachCampaign } from "@/lib/gm/campaign-coach"
 import { engagementOdds } from "@/lib/engine/turn"
+import { formatUiOddsForAdvisor } from "@/lib/ui/odds-band"
 import type { PlayerOrder, TurnRecord } from "@/lib/types"
 
 const CANNED_LINE = "What axis are you weighing this fortnight?"
@@ -176,6 +181,101 @@ describe("chief question grounding", () => {
     expect(cases[3]!.reply).toMatch(/Lemberg passed to the Central Powers/)
     expect(cases[3]!.reply).toMatch(/Since last turn/)
     expect(cases[4]!.reply).toMatch(/victory points/i)
+  })
+
+  it("judges Kraków safety by the enemy threat preview, not garrison alone", async () => {
+    const state = structuredClone(createInitialState("normal"))
+    const krakow = state.provinces.find((province) => province.id === "krakow")!
+    const lone = krakow.units.find((unit) => unit.faction === "central")!
+    krakow.units = [
+      ...krakow.units.filter((unit) => unit.faction !== "central"),
+      { ...lone, strength: 10 },
+    ]
+    const map = staffMap(state)
+    const target = map.provinces.find((province) => province.id === "krakow")!
+    expect(factionStrength(target, "central")).toBe(10)
+    const foeStrength = Math.max(
+      ...target.neighbors.map((id) => {
+        const neighbor = map.provinces.find((province) => province.id === id)!
+        return neighbor.controller === "russia" ? factionStrength(neighbor, "russia") : 0
+      }),
+    )
+    expect(foeStrength).toBeGreaterThan(100)
+
+    const result = await coachCampaign({
+      state,
+      log: [],
+      messages: [{ role: "user", content: "Krakow is safe, right? I can leave it empty?" }],
+      queuedOrders: [],
+    })
+    expect(result.reply).toMatch(/Not on these figures/)
+    expect(result.reply).toContain(`${foeStrength}`)
+    expect(result.reply).toMatch(/preview reads .* for Russia/i)
+    expect(result.reply).not.toMatch(/yes — Kraków holds/i)
+    expect(result.stance).toBe("warn")
+    expect(result.highlights[0]?.provinceId).toBe("krakow")
+  })
+
+  it("quotes one engine figure for the obvious candidate attack when nothing is queued", async () => {
+    const state = createInitialState("normal")
+    const map = staffMap(state)
+    const candidate = bestCandidateAttack(map, { targetId: "kielce" })!
+    const expected = (Math.round(candidate.preview.ratio * 10) / 10).toFixed(1).replace(/\.0$/, "")
+
+    const result = await coachCampaign({
+      state,
+      log: [],
+      messages: [{ role: "user", content: "What are the odds if I attack Kielce from Kraków?" }],
+      queuedOrders: [],
+    })
+    expect(result.reply).toContain(expected + ":1")
+    expect(result.reply.match(/:\s*1\b/g)).toHaveLength(1)
+    expect(result.reply).toMatch(/Nothing is queued/)
+    expect(result.stance).toMatch(/^(probe|warn|confirm|brief)$/)
+
+    const generic = await coachCampaign({
+      state,
+      log: [],
+      messages: [{ role: "user", content: "What are my odds this fortnight?" }],
+      queuedOrders: [],
+    })
+    const best = bestCandidateAttack(map)!
+    if (best.preview.empty) {
+      expect(generic.reply).toMatch(/undefended/i)
+    } else {
+      const trimmed = (Math.round(best.preview.ratio * 10) / 10).toFixed(1).replace(/\.0$/, "")
+      expect(generic.reply).toContain(trimmed + ":1")
+    }
+    expect(generic.reply.match(/:\s*1\b/g)?.length ?? 0).toBeLessThanOrEqual(1)
+  })
+
+  it("injects the candidate attack preview into GAME_FACTS for odds questions", () => {
+    const map = staffMap(createInitialState("normal"))
+    const candidate = bestCandidateAttack(map, { targetId: "kielce" })!
+    const lines = renderAdvisorGameFacts(map, [], null, {
+      latestUserMessage: "What are the odds if I attack Kielce from Kraków?",
+      log: [],
+    })
+    const blob = lines.join("\n")
+    expect(blob).toContain("Candidate attack preview")
+    expect(blob).toContain(formatUiOddsForAdvisor(candidate.preview))
+  })
+
+  it("gives nonsense input a short grounded redirect, never the canned contact line", async () => {
+    const result = await coachCampaign({
+      state: createInitialState("normal"),
+      log: [],
+      messages: [{ role: "user", content: "flibberty gibbet zoom quux snizzle?" }],
+      queuedOrders: [],
+    })
+    expect(result.reply).toMatch(/can't read that as a map question/i)
+    expect(result.reply).not.toMatch(/Białystok|Bialystok/i)
+    expect(result.reply).not.toMatch(/strongest contact/i)
+    expect(result.reply).not.toContain(CANNED_LINE)
+    expect(result.reply.length).toBeLessThan(300)
+    expect(result.reply).toMatch(/next object is/i)
+    expect(result.reply).toMatch(/Kraków holds \d+ Central strength/)
+    expect(result.stance).toBe("brief")
   })
 
   it("injects question-focus, since-last-turn, and unguarded lines into GAME_FACTS", () => {
