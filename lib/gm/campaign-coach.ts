@@ -3,10 +3,14 @@ import { scenarioSpec } from "@/lib/data/objectives"
 import { formatDate } from "@/lib/format"
 import {
   bestCandidateAttack,
+  candidateAttackForQuestion,
   collectMentionedProvinceIds,
   factionStrength,
+  foldDiacritics,
+  hasUnknownPlaceWord,
   mentionedProvinceIdsForQuestion,
   provinceIdFromLooseLabel,
+  provinceLabels,
   questionThreatOddsTrimmed,
   renderAdvisorGameFacts,
   renderSinceLastTurnLine,
@@ -191,6 +195,16 @@ export async function coachCampaign(input: {
   })
   const queueConflicts = detectQueuedOrderConflicts(map, queued)
   const allowedOdds = coachAllowedOddsTrimmed(map, queued, mentionedIds)
+  const questionCandidate = candidateAttackForQuestion(map, latestUserMessage, mentionedIds)
+  if (
+    questionCandidate?.kind === "preview" &&
+    !questionCandidate.preview.empty &&
+    Number.isFinite(questionCandidate.preview.ratio)
+  ) {
+    allowedOdds.push(
+      (Math.round(questionCandidate.preview.ratio * 10) / 10).toFixed(1).replace(/\.0$/, ""),
+    )
+  }
 
   if (!llmConfigured() && !fixtureEnabled()) {
     const harnessed = rulesToHarness(map, rules, allowedOdds)
@@ -1690,6 +1704,54 @@ function isUnreadableQuestion(
   return !hasRelevantQuestionWord(priorText)
 }
 
+/** Short grounded redirect for nonsense/off-topic/safety-shaped-unknown questions. */
+function groundedRedirectReply(
+  map: GameState,
+  situation: Situation,
+  queued: PlayerOrder[],
+  highlightProvinceId?: string | null,
+): RulesCoachResult {
+  const homeId =
+    scenarioSpec(map.scenario).objectives.find((objective) => objective.side === "home")?.id ?? null
+  const home = homeId ? findProvince(map, homeId) : null
+  const homeBit = home
+    ? `${provinceLabel(home.id)} holds ${factionStrength(home, "central")} Central strength at supply ${home.supply}`
+    : "no home province stands on the map"
+  const nextBit = situation.next
+    ? `the next object is ${situation.next.name} by ${situation.next.date}`
+    : "no eastern object remains"
+  const queueBit = queued.length ? `${queued.length} order(s) queued` : "nothing queued"
+  const highlightId = highlightProvinceId ?? homeId
+  return {
+    reply: `I can't read that as a map question. On the board: ${queueBit}, ${homeBit}, and ${nextBit}. Ask about a province, your queued arrows, or the last battle.`,
+    followUp: null,
+    highlights: highlightId ? [{ provinceId: highlightId }] : [{ uiId: "tab-orders" }],
+    stance: "brief",
+  }
+}
+
+/** Most recent province named in earlier turns (for elliptical "Is it safe?"). */
+function lastMentionedProvinceId(map: GameState, messages: AdvisorChatMessage[]): string | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const ids = collectMentionedProvinceIds(map, messages[i]!.content)
+    if (!ids.length) continue
+    const folded = foldDiacritics(messages[i]!.content).toLowerCase()
+    let best: string | null = null
+    let bestAt = -1
+    for (const id of ids) {
+      for (const label of provinceLabels(map.provinces.find((p) => p.id === id)!)) {
+        const at = folded.lastIndexOf(foldDiacritics(label).toLowerCase())
+        if (at > bestAt) {
+          bestAt = at
+          best = id
+        }
+      }
+    }
+    return best ?? ids[0]!
+  }
+  return null
+}
+
 /**
  * Question-first routing for the offline/rules coach: answer the player's actual
  * question (safety of a named/empty province, supply, a specific queued attack,
@@ -1726,7 +1788,11 @@ function rulesQuestionReply(
     /safe|empty|unguarded|can i leave|leave (?:it|that|this|.+){0,30}(?:empty|alone|unguarded)|defend|invade|attacked|hold out|survive/.test(
       lower,
     )
-  if (asksSafe && target && target.controller === "central") {
+  const safetyPriorId = asksSafe && !target ? lastMentionedProvinceId(map, messages) : null
+  const safetyTarget =
+    target ?? (safetyPriorId ? findProvince(map, safetyPriorId) : null)
+  if (asksSafe && safetyTarget && safetyTarget.controller === "central") {
+    const target = safetyTarget
     const name = provinceLabel(target.id)
     const central = factionStrength(target, "central")
     const foe = strongestFoeNeighbor(map, target)
@@ -1776,6 +1842,12 @@ function rulesQuestionReply(
     }
   }
 
+  // Safety-shaped questions about a place that is not on the map (or no place
+  // at all) get the grounded redirect, never a canned contact line.
+  if (asksSafe && !safetyTarget) {
+    return groundedRedirectReply(map, situation, queued)
+  }
+
   const supplyWord = /supply|starv|cut off/.test(lower)
   if (supplyWord) {
     const supplyId =
@@ -1816,7 +1888,7 @@ function rulesQuestionReply(
     }
   }
 
-  if (/odds|chance|sound|work|fail|attack|strong enough|good enough/.test(lower) && queuedAttacks.length) {
+  if (/odds|chance|sound|solid|work|fail|attack|strong enough|good enough|pushing|looks/.test(lower) && queuedAttacks.length) {
     const oddsByTarget = queuedAttackOddsByTarget(map, queued, messages)
     for (const [queuedTargetId, oddsRow] of oddsByTarget) {
       const prongs = queuedAttacks.filter((order) => order.target === queuedTargetId)
@@ -1852,16 +1924,55 @@ function rulesQuestionReply(
     }
   }
 
-  // Odds/attack questions with nothing queued on that attack: quote the one
-  // obvious candidate's engine preview (at most one figure, never invented).
+  // Odds/attack questions: quote the candidate preview honoring every named
+  // pin (origin, target, formation) — never substitute another origin's
+  // number. Unpinnable named candidates get a can't-isolate reply; odds-shaped
+  // nonsense about places off the map gets the grounded redirect.
+  const questionCandidate = candidateAttackForQuestion(map, latest, mentioned)
+  const oddsShaped =
+    /odds|chance|can i attack|should i attack|attack|take|strike|march on|from\s+/i.test(lower) ||
+    (questionCandidate?.kind === "preview" && questionCandidate.formationNames.length > 0)
+  if (questionCandidate?.kind === "unavailable" && oddsShaped) {
+    return {
+      reply: `I can't isolate that preview from the dispatch: ${questionCandidate.reason}. Name the origin and target on the map and I'll read that column's own figure.`,
+      followUp: null,
+      highlights: questionCandidate.highlightId
+        ? [{ provinceId: questionCandidate.highlightId }]
+        : [{ uiId: "tab-orders" }],
+      stance: "brief",
+    }
+  }
+  const pinnedAlreadyQueued =
+    questionCandidate?.kind === "preview" &&
+    queuedAttacks.some(
+      (order) => order.from === questionCandidate.fromId && order.target === questionCandidate.targetId,
+    )
+  if (questionCandidate?.kind === "preview" && oddsShaped && !pinnedAlreadyQueued) {
+    const fromName = provinceLabel(questionCandidate.fromId)
+    const targetName = provinceLabel(questionCandidate.targetId)
+    const preview = questionCandidate.preview
+    const oddsBit =
+      preview.empty || !Number.isFinite(preview.ratio)
+        ? "undefended if the Russians don't reinforce"
+        : `about ${trimRatio(String(preview.ratio))}:1 if the Russians don't reinforce`
+    const formationBit = questionCandidate.formationNames.length
+      ? ` (${questionCandidate.formationNames.join(", ")})`
+      : ""
+    const alreadyQueued = queuedAttacks.some(
+      (order) => order.from === questionCandidate.fromId && order.target === questionCandidate.targetId,
+    )
+    return {
+      reply: `${alreadyQueued ? "" : "Nothing is queued there yet. "}From ${fromName}${formationBit} into ${targetName} the engine previews ${oddsBit} against the garrison as it stands. What do you need ${targetName} for this fortnight?`,
+      followUp: null,
+      highlights: [{ provinceId: questionCandidate.targetId }],
+      stance: "probe",
+    }
+  }
   if (!queuedAttacks.length && /odds|chance|can i attack|should i attack|attack|take|strike|march on/.test(lower)) {
-    const enemyMentioned = mentioned.find((id) => findProvince(map, id)?.controller !== "central")
-    const centralMentioned = mentioned.find((id) => findProvince(map, id)?.controller === "central")
-    const candidate = enemyMentioned
-      ? bestCandidateAttack(map, { targetId: enemyMentioned })
-      : centralMentioned
-        ? bestCandidateAttack(map, { fromId: centralMentioned })
-        : bestCandidateAttack(map)
+    if (hasUnknownPlaceWord(map, latest)) {
+      return groundedRedirectReply(map, situation, queued)
+    }
+    const candidate = bestCandidateAttack(map)
     if (candidate) {
       const fromName = provinceLabel(candidate.fromId)
       const targetName = provinceLabel(candidate.targetId)
@@ -1925,22 +2036,7 @@ function rulesQuestionReply(
   }
 
   if (isUnreadableQuestion(latest, mentioned, messages)) {
-    const homeId =
-      scenarioSpec(map.scenario).objectives.find((objective) => objective.side === "home")?.id ?? null
-    const home = homeId ? findProvince(map, homeId) : null
-    const homeBit = home
-      ? `${provinceLabel(home.id)} holds ${factionStrength(home, "central")} Central strength at supply ${home.supply}`
-      : "no home province stands on the map"
-    const nextBit = situation.next
-      ? `the next object is ${situation.next.name} by ${situation.next.date}`
-      : "no eastern object remains"
-    const queueBit = queued.length ? `${queued.length} order(s) queued` : "nothing queued"
-    return {
-      reply: `I can't read that as a map question. On the board: ${queueBit}, ${homeBit}, and ${nextBit}. Ask about a province, your queued arrows, or the last battle.`,
-      followUp: null,
-      highlights: homeId ? [{ provinceId: homeId }] : [{ uiId: "tab-orders" }],
-      stance: "brief",
-    }
+    return groundedRedirectReply(map, situation, queued)
   }
 
   return null
