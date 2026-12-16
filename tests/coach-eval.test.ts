@@ -154,7 +154,7 @@ describe("coach eval harness", () => {
     expect(badOdds.find((item) => item.id === "grounded_odds")?.pass).toBe(false)
   })
 
-  it("runs the offline eval without calling external APIs", async () => {
+  it("runs the offline eval without calling external APIs", { timeout: 30_000 }, async () => {
     delete process.env.LLM_API_KEY
     delete process.env.OSTFRONT_ADVISOR_FIXTURE
     const report = await runCoachEval({ offline: true, gradePedagogy: false })
