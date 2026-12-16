@@ -486,6 +486,68 @@ describe("chief question grounding", () => {
     expect(result.reply).not.toMatch(/can't read that as a map question/i)
   })
 
+  it("quotes no figure when the asked column cannot be isolated (Tester B probes)", async () => {
+    const state = createInitialState("normal")
+    const map = staffMap(state)
+    const krakowLemberg = engagementOdds(
+      map,
+      "krakow",
+      "lwow",
+      marchingColumnIds(map.provinces.find((p) => p.id === "krakow")!, "central"),
+    )!
+    const substitutedFigure = (Math.round(krakowLemberg.ratio * 10) / 10)
+      .toFixed(1)
+      .replace(/\.0$/, "")
+
+    const probes: Array<{ content: string; match: RegExp }> = [
+      { content: "What odds do I have on Lemberg?", match: /can't isolate/i },
+      { content: "Should I attack them?", match: /can't isolate/i },
+      { content: "Atlantis", match: /can't read that as a map question/i },
+      { content: "What are the odds for the Moon Army?", match: /can't read that as a map question/i },
+      { content: "Moon Army into Kielce — what are the odds?", match: /can't read that as a map question/i },
+    ]
+    for (const probe of probes) {
+      const result = await coachCampaign({
+        state: createInitialState("normal"),
+        log: [],
+        messages: [{ role: "user", content: probe.content }],
+        queuedOrders: [],
+      })
+      expect(result.reply, probe.content).toMatch(probe.match)
+      expect(result.reply, probe.content).not.toMatch(/:\s*1\b/)
+      expect(result.reply, probe.content).not.toContain(substitutedFigure + ":1")
+      expect(result.reply, probe.content).not.toMatch(/Memel|Königsberg|Konigsberg/i)
+      expect(result.reply, probe.content).not.toMatch(/strongest contact/i)
+      expect(result.stance).toMatch(/^(probe|warn|confirm|brief)$/)
+    }
+  })
+
+  it("answers who-won-the-war from the campaign standing, with no canned line", async () => {
+    const result = await coachCampaign({
+      state: createInitialState("normal"),
+      log: [],
+      messages: [{ role: "user", content: "Who won the war?" }],
+      queuedOrders: [],
+    })
+    expect(result.reply).toMatch(/No verdict yet/i)
+    expect(result.reply).toMatch(/fortnights/)
+    expect(result.reply).not.toMatch(/Białystok|Bialystok/i)
+    expect(result.reply).not.toMatch(/strongest contact/i)
+    expect(result.reply).not.toMatch(/:\s*1\b/)
+    expect(result.stance).toBe("brief")
+  })
+
+  it("still quotes the generic candidate only for genuine best/odds asks", async () => {
+    const result = await coachCampaign({
+      state: createInitialState("normal"),
+      log: [],
+      messages: [{ role: "user", content: "What is the best attack this fortnight?" }],
+      queuedOrders: [],
+    })
+    expect(result.reply).not.toMatch(/can't isolate/i)
+    expect(result.reply).not.toMatch(/can't read that as a map question/i)
+  })
+
   it("injects question-focus, since-last-turn, and unguarded lines into GAME_FACTS", () => {
     const map = staffMap(emptiedKrakowState())
     const lines = renderAdvisorGameFacts(map, [], null, {

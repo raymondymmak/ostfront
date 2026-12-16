@@ -134,11 +134,7 @@ export function renderAdvisorGameFacts(
       lines.push(
         `Candidate attack preview: cannot be isolated — ${questionCandidate.reason}. Do not substitute another origin's odds.`,
       )
-    } else if (
-      /odds|chance|can i attack|should i attack|attack|take|strike|march on/i.test(
-        context.latestUserMessage,
-      )
-    ) {
+    } else if (asksForGenericCandidate(map, context.latestUserMessage)) {
       const candidate = bestCandidateAttack(map)
       if (candidate) {
         lines.push(
@@ -373,6 +369,17 @@ export function candidateAttackForQuestion(
   }
   if (!originId && !targetId) return null
 
+  // Target named, origin not: pricing the strongest origin would substitute
+  // another column's figure. Only a genuinely best-seeking question may
+  // derive the origin; otherwise the preview cannot be isolated as asked.
+  if (targetId && !originId && !/\b(?:best|strongest|obvious|easiest|weakest)\b/i.test(question)) {
+    return {
+      kind: "unavailable",
+      reason: `no origin is named for ${provinceLabel(targetId)} — name where the attack comes from`,
+      highlightId: targetId,
+    }
+  }
+
   if (originId && targetId) {
     const origin = findProvince(map, originId)!
     const target = findProvince(map, targetId)!
@@ -423,6 +430,21 @@ export function candidateAttackForQuestion(
     }
   }
   return { ...best, kind: "preview" as const, formationNames: formations.formationNames }
+}
+
+/**
+ * True only when the question genuinely asks for the best/obvious candidate
+ * (or generic odds) with no false pin: no unknown place, no unresolved
+ * pronoun referent ("attack them?"). Generic-candidate figures may be
+ * quoted only then — never to answer a question as asked about a specific
+ * column that cannot be isolated.
+ */
+export function asksForGenericCandidate(map: GameState, question: string): boolean {
+  if (hasUnknownPlaceWord(map, question)) return false
+  if (/\b(?:best|strongest|obvious|easiest|weakest)\b/i.test(question)) return true
+  if (!/\b(?:odds|chance)\b/i.test(question)) return false
+  if (/\b(?:them|they|it|that)\b/i.test(question)) return false
+  return true
 }
 
 const PLACE_TOKEN_STOPWORDS = new Set([
