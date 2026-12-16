@@ -13,7 +13,14 @@ import {
   partyOf,
 } from "@/lib/engine/echelon"
 import { clamp, FACTION_LABEL } from "@/lib/format"
-import { defenderSupplyInProvince } from "@/lib/engine/supply"
+import {
+  defenderSupplyInProvince,
+  describeSupplyProblem,
+  FALLBACK_ATTRITION_FRACTION,
+  FALLBACK_MORALE_COST,
+  fallbackAttritionLoss,
+  supplyCauseTag,
+} from "@/lib/engine/supply"
 import { rollD6 } from "@/lib/rng"
 import type {
   AttackProposal,
@@ -45,6 +52,8 @@ type ValidMove = {
   from: Province
   to: Province
   faction: Faction
+  /** Leaving a below-30 province for a better-supplied one; pays attrition (ADR 023). */
+  fallback: boolean
 }
 
 type ValidAttack = {
@@ -452,6 +461,18 @@ export function resolveManeuvers(
   }
 
   const bouncedMoves = new Set(bounces.flatMap((bounce) => bounce.moves.map((move) => move.key)))
+
+  // Fall-back attrition (ADR 023): columns leaving a below-30 province for a
+  // better-supplied one straggle. Bounced columns never marched, so they pay nothing.
+  for (const move of acceptedMoves) {
+    if (!move.fallback || bouncedMoves.has(move.key)) continue
+    for (const unit of move.party) {
+      const original = originals.get(unit.id)?.unit ?? unit
+      const loss = fallbackAttritionLoss(original.strength)
+      if (loss > 0) addHit(unit.id, { loss, moraleDelta: FALLBACK_MORALE_COST })
+    }
+  }
+
   const finalUnits = new Map<string, Unit | null>()
   for (const [id, original] of originals) {
     finalUnits.set(id, materialize(original.unit, hits.get(id) ?? []))
@@ -516,7 +537,12 @@ export function resolveManeuvers(
     let summary: string
     if (arrived) {
       const pass = passing ? `, passing ${passing.unit.name} on the road` : ""
-      summary = `${move.unit.name} moves from ${move.from.name} to ${move.to.name}${pass}.`
+      const attrition =
+        move.fallback && !bouncedMoves.has(move.key)
+          ? ` Falling back from supply ${supplyAtStart.get(move.from.id) ?? move.from.supply}: stragglers cost ` +
+            `${move.party.reduce((sum, unit) => sum + fallbackAttritionLoss((originals.get(unit.id)?.unit ?? unit).strength), 0)} strength (${Math.round(FALLBACK_ATTRITION_FRACTION * 100)}%).`
+          : ""
+      summary = `${move.unit.name} moves from ${move.from.name} to ${move.to.name}${pass}.${attrition}`
     } else if (backHome) {
       summary = `${move.unit.name} moves from ${move.from.name} toward ${move.to.name}, but ${move.to.name} falls this fortnight. The column falls back to ${move.from.name}.`
     } else {
@@ -602,16 +628,24 @@ function validateMove(state: { provinces: Province[] }, proposal: MoveProposal):
       "Attack instead",
     )
   }
+  // Below the march floor a formation may still fall back to a friendly province
+  // with better supply (ADR 023) — dispersal is the way out of a freeze. It pays
+  // attrition in resolveManeuvers. Attacks still need supply 30.
+  let fallback = false
   if (province.supply < 30) {
-    return deny(
-      proposal,
-      key,
-      `${unit.name} cannot advance from ${province.name}: supply is ${province.supply} (need 30).`,
-      `Supply ${province.supply} < 30`,
-    )
+    if (destination.supply > province.supply) {
+      fallback = true
+    } else {
+      return deny(
+        proposal,
+        key,
+        `${unit.name} cannot advance from ${province.name}: supply is ${province.supply} (need 30). ${describeSupplyProblem(province)} Fall back to a neighbouring friendly province with supply above ${province.supply}; the column will take straggler losses.`,
+        `Supply ${province.supply} < 30 · ${supplyCauseTag(province)}`,
+      )
+    }
   }
   const party = partyOf(province.units, [unit.id])
-  return { ok: true, kind: "move", key, proposal, unit, party, from: province, to: destination, faction: unit.faction }
+  return { ok: true, kind: "move", key, proposal, unit, party, from: province, to: destination, faction: unit.faction, fallback }
 }
 
 function validateAttack(state: { provinces: Province[] }, proposal: AttackProposal): Prepared {
@@ -652,8 +686,8 @@ function validateAttack(state: { provinces: Province[] }, proposal: AttackPropos
     return deny(
       proposal,
       key,
-      `The attack from ${from.name} cannot march: supply is ${from.supply} (need 30).`,
-      `Supply ${from.supply} < 30`,
+      `The attack from ${from.name} cannot march: supply is ${from.supply} (need 30). ${describeSupplyProblem(from)} Attacks need supply 30; falling back to a better-supplied province is still open.`,
+      `Supply ${from.supply} < 30 · ${supplyCauseTag(from)}`,
     )
   }
   return { ok: true, kind: "attack", key, proposal, party, from, target, faction }
