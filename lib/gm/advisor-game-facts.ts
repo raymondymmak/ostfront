@@ -509,9 +509,15 @@ const GENERIC_LABEL_TOKENS = new Set([
   "western",
 ])
 
+const boundaryPatternCache = new Map<string, RegExp>()
+
 function boundaryPattern(phrase: string): RegExp {
+  const cached = boundaryPatternCache.get(phrase)
+  if (cached) return cached
   const body = escapeRegExp(phrase).replace(/\s+/g, "\\s+")
-  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, "iu")
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, "iu")
+  boundaryPatternCache.set(phrase, pattern)
+  return pattern
 }
 
 function fullLabelMentionedInQuestion(question: string, label: string): boolean {
