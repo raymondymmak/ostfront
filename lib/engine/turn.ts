@@ -119,6 +119,7 @@ export function resolveTurn(
   }
   const resolutions: Resolution[] = []
   const attacked = new Set<string>()
+  const fallbackExhausted = new Set<string>()
 
   const digging = gm.proposals
     .filter((proposal): proposal is FortifyProposal => proposal.type === "fortify")
@@ -144,7 +145,7 @@ export function resolveTurn(
     applyEvent(state, event, spent),
   )
 
-  resolutions.push(...resolveManeuvers(state, gm.proposals, rng, attacked, usedUnits))
+  resolutions.push(...resolveManeuvers(state, gm.proposals, rng, attacked, usedUnits, fallbackExhausted))
 
   const capacityAfter = applySupply(state)
   for (const note of capacityAfter) {
@@ -214,8 +215,8 @@ export function resolveTurn(
       `${FACTION_LABEL[faction]} collect ${income.mp} manpower and ${income.ip} industry.`,
     )
   }
-  logistics.push(...reinforceFaction(state, "central", attacked))
-  logistics.push(...reinforceFaction(state, "russia", attacked))
+  logistics.push(...reinforceFaction(state, "central", attacked, fallbackExhausted))
+  logistics.push(...reinforceFaction(state, "russia", attacked, fallbackExhausted))
 
   const raising = gm.proposals
     .filter((proposal) => proposal.type === "cancelRecruit" || proposal.type === "recruit")

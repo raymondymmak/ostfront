@@ -87,6 +87,8 @@ export function resolveManeuvers(
   rng: Rng,
   attacked: Set<string>,
   reservedUnits: Set<string> = new Set(),
+  /** Fall-back stragglers (ADR 023): populated here, skipped by same-turn refit/morale in `resolveTurn`. */
+  fallbackExhausted: Set<string> = new Set(),
 ): Resolution[] {
   const supplyAtStart = new Map(state.provinces.map((province) => [province.id, province.supply]))
   const controllerAtStart = new Map(state.provinces.map((province) => [province.id, province.controller]))
@@ -469,7 +471,10 @@ export function resolveManeuvers(
     for (const unit of move.party) {
       const original = originals.get(unit.id)?.unit ?? unit
       const loss = fallbackAttritionLoss(original.strength)
-      if (loss > 0) addHit(unit.id, { loss, moraleDelta: FALLBACK_MORALE_COST })
+      if (loss > 0) {
+        addHit(unit.id, { loss, moraleDelta: FALLBACK_MORALE_COST })
+        fallbackExhausted.add(unit.id)
+      }
     }
   }
 
