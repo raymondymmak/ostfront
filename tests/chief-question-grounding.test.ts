@@ -278,6 +278,71 @@ describe("chief question grounding", () => {
     expect(result.stance).toBe("brief")
   })
 
+  it("redirects off-topic English questions instead of the canned contact lines", async () => {
+    for (const content of ["What's the weather in Paris?", "tell me a joke about cats"]) {
+      const result = await coachCampaign({
+        state: createInitialState("normal"),
+        log: [],
+        messages: [{ role: "user", content }],
+        queuedOrders: [],
+      })
+      expect(result.reply).toMatch(/can't read that as a map question/i)
+      expect(result.reply).not.toMatch(/Białystok|Bialystok/i)
+      expect(result.reply).not.toMatch(/Memel/i)
+      expect(result.reply).not.toMatch(/strongest contact/i)
+      expect(result.reply).not.toContain(CANNED_LINE)
+      expect(result.reply.length).toBeLessThan(300)
+      expect(result.stance).toBe("brief")
+    }
+  })
+
+  it("still redirects off-topic English after a relevant earlier turn", async () => {
+    const result = await coachCampaign({
+      state: createInitialState("normal"),
+      log: [],
+      messages: [
+        { role: "user", content: "What do you make of my queued plan?" },
+        { role: "advisor", content: "What do you need Kielce for this fortnight?" },
+        { role: "user", content: "What's the weather in Paris?" },
+      ],
+      queuedOrders: [],
+    })
+    expect(result.reply).toMatch(/can't read that as a map question/i)
+    expect(result.reply).not.toMatch(/strongest contact/i)
+  })
+
+  it("does not redirect acknowledgments or short elliptical follow-ups", async () => {
+    const queuedIds = centralUnitIds(createInitialState("normal"), "krakow")
+    const queued: PlayerOrder[] = [
+      { type: "attack", from: "krakow", target: "kielce", unitIds: queuedIds },
+    ]
+    const ack = await coachCampaign({
+      state: createInitialState("normal"),
+      log: [],
+      messages: [
+        { role: "user", content: "What do you make of my queued plan?" },
+        { role: "advisor", content: "What do you need Kielce for this fortnight?" },
+        { role: "user", content: "Sounds good, thanks" },
+      ],
+      queuedOrders: queued,
+      selectedProvinceId: "krakow",
+    })
+    expect(ack.reply).not.toMatch(/can't read that as a map question/i)
+
+    const elliptical = await coachCampaign({
+      state: createInitialState("normal"),
+      log: [],
+      messages: [
+        { role: "user", content: "What are the odds on my queued Kielce attack?" },
+        { role: "advisor", content: "About 5.8:1 on the queued column. What then?" },
+        { role: "user", content: "And then?" },
+      ],
+      queuedOrders: queued,
+      selectedProvinceId: "krakow",
+    })
+    expect(elliptical.reply).not.toMatch(/can't read that as a map question/i)
+  })
+
   it("injects question-focus, since-last-turn, and unguarded lines into GAME_FACTS", () => {
     const map = staffMap(emptiedKrakowState())
     const lines = renderAdvisorGameFacts(map, [], null, {

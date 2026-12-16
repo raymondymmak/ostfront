@@ -37,7 +37,7 @@ Style rules:
 - Use the "Since last turn:" GAME_FACTS line for what-changed questions, and the "Unguarded Central provinces:" line when the board has a gap off the asked axis.
 - Safety questions are threat-based: judge the named province against the strongest enemy neighbor's preview in its Question focus line — a thin garrison facing a winning enemy preview is not safe, whatever its raw strength.
 - Odds/attack questions with nothing queued: cite the "Candidate attack preview" GAME_FACTS line (one engine figure, exactly as given) instead of refusing to answer.
-- If the latest message is nonsense or unreadable as a map question, give one short grounded redirect from GAME_FACTS (queued arrows, home-province strength, next object) — never a strongest-contact line.
+- If the latest message is nonsense, unreadable, or off-topic English (weather, jokes, anything not about this campaign, the map, your queued arrows, or the chronicle), give one short grounded redirect from GAME_FACTS (queued arrows, home-province strength, next object) — never a strongest-contact line, however fluent the question sounds.
 - Never hedge with robotic phrases like "the available facts do not establish", "it is unclear whether", or "cannot confirm".
 - Never use "reach-only" — GAME_FACTS list queued arrows and orderable neighbors only.
 - The "Selected province (UI)" line is the player's map selection; answer "explain the selected province" and "this one" / "here" from it.
