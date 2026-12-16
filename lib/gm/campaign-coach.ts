@@ -1,7 +1,20 @@
 import { CATALOG_BY_ID } from "@/lib/data/catalog"
 import { scenarioSpec } from "@/lib/data/objectives"
 import { formatDate } from "@/lib/format"
-import { renderAdvisorGameFacts, resolveDeicticUserMessage } from "@/lib/gm/advisor-game-facts"
+import {
+  collectMentionedProvinceIds,
+  factionStrength,
+  mentionedProvinceIdsForQuestion,
+  provinceIdFromLooseLabel,
+  questionThreatOddsTrimmed,
+  renderAdvisorGameFacts,
+  renderSinceLastTurnLine,
+  resolveDeicticUserMessage,
+  strongestFoeNeighbor,
+  unguardedCentralProvinces,
+} from "@/lib/gm/advisor-game-facts"
+
+export { collectMentionedProvinceIds }
 import {
   COACH_HARNESS_SYSTEM,
   finalizeHarnessReply,
@@ -12,6 +25,7 @@ import {
   type CoachHarnessStance,
 } from "@/lib/gm/advisor-harness"
 import { buildSituation, staffMap, type Situation } from "@/lib/gm/advisor"
+import { CONVERGING_FLANK_MIN_SUPPLY } from "@/lib/engine/supply"
 import { assessManeuvers } from "@/lib/engine/simultaneous"
 import {
   combinedEngagementOdds,
@@ -74,7 +88,11 @@ export type CampaignCoachResponse = {
   suggestions?: never
 }
 
-function coachAllowedOddsTrimmed(map: GameState, queued: PlayerOrder[]): string[] {
+function coachAllowedOddsTrimmed(
+  map: GameState,
+  queued: PlayerOrder[],
+  mentionedIds: string[] = [],
+): string[] {
   const trimmed: string[] = []
   const pushRatio = (ratio: number) => {
     if (!Number.isFinite(ratio)) return
@@ -105,16 +123,24 @@ function coachAllowedOddsTrimmed(map: GameState, queued: PlayerOrder[]): string[
   for (const contact of buildSituation(map, queued).contacts) {
     pushRatio(contact.ratio)
   }
+  for (const ratio of questionThreatOddsTrimmed(map, mentionedIds)) trimmed.push(ratio)
   return [...new Set(trimmed)]
+}
+
+export type RulesCoachResult = {
+  reply: string
+  followUp: string | null
+  highlights: CoachHighlight[]
+  stance?: CoachHarnessStance
 }
 
 function rulesToHarness(
   map: GameState,
-  rules: { reply: string; highlights: CoachHighlight[] },
+  rules: RulesCoachResult,
   allowedOdds: string[],
 ): { stance: CoachHarnessStance; reply: string; highlights: CoachHighlight[] } {
   const highlights = rules.highlights.slice(0, 1)
-  const stance = inferHarnessStance(rules.reply, highlights)
+  const stance = rules.stance ?? inferHarnessStance(rules.reply, highlights)
   const finalized = finalizeHarnessReply(map, stance, rules.reply, allowedOdds)
   return { stance: finalized.stance, reply: finalized.reply, highlights }
 }
@@ -151,9 +177,19 @@ export async function coachCampaign(input: {
         : message,
     ),
   )
-  const gameFacts = renderAdvisorGameFacts(map, queued, input.selectedProvinceId)
+  const latestUserMessage =
+    [...conversation].reverse().find((message) => message.role === "user")?.content ?? ""
+  const mentionedIds = mentionedProvinceIdsForQuestion(
+    map,
+    latestUserMessage,
+    input.selectedProvinceId,
+  )
+  const gameFacts = renderAdvisorGameFacts(map, queued, input.selectedProvinceId, {
+    latestUserMessage,
+    log: input.log,
+  })
   const queueConflicts = detectQueuedOrderConflicts(map, queued)
-  const allowedOdds = coachAllowedOddsTrimmed(map, queued)
+  const allowedOdds = coachAllowedOddsTrimmed(map, queued, mentionedIds)
 
   if (!llmConfigured() && !fixtureEnabled()) {
     const harnessed = rulesToHarness(map, rules, allowedOdds)
@@ -181,12 +217,14 @@ export async function coachCampaign(input: {
     "CONVERSATION",
     renderConversation(conversation),
     "",
+    `LATEST_QUESTION (answer this first, in its own terms): ${latestUserMessage || "None."}`,
+    "",
     "Answer the latest player message using GAME_FACTS and CHRONICLE only. Do not invent odds or file orders.",
   ].join("\n")
 
   let parsedHarness: CoachHarnessJson | null = fixtureEnabled()
     ? {
-        stance: inferHarnessStance(rules.reply, rules.highlights),
+        stance: rules.stance ?? inferHarnessStance(rules.reply, rules.highlights),
         reply: rules.reply,
         highlightProvinceId: rules.highlights[0]?.provinceId ?? null,
       }
@@ -1452,147 +1490,6 @@ function inputSelectedFrom(selected: string): string | null {
   return selected.split(/\s+/)[0] ?? null
 }
 
-function foldDiacritics(raw: string): string {
-  return raw
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .replace(/Ł/g, "L")
-    .replace(/ł/g, "l")
-}
-
-function escapeRegExp(raw: string): string {
-  return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
-function mentionTexts(question: string): string[] {
-  const lower = question.toLowerCase()
-  const folded = foldDiacritics(question).toLowerCase()
-  return lower === folded ? [lower] : [lower, folded]
-}
-
-/** Too generic to resolve a province on token fallback alone (need a full label). */
-const GENERIC_LABEL_TOKENS = new Set([
-  "central",
-  "eastern",
-  "east",
-  "greater",
-  "inner",
-  "lesser",
-  "lower",
-  "north",
-  "northern",
-  "outer",
-  "south",
-  "southern",
-  "upper",
-  "west",
-  "western",
-])
-
-function boundaryPattern(phrase: string): RegExp {
-  const body = escapeRegExp(phrase).replace(/\s+/g, "\\s+")
-  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, "iu")
-}
-
-function fullLabelMentionedInQuestion(question: string, label: string): boolean {
-  const trimmed = label.trim()
-  if (!trimmed) return false
-  const labelForms = [...new Set([trimmed.toLowerCase(), foldDiacritics(trimmed).toLowerCase()])]
-  for (const text of mentionTexts(question)) {
-    for (const form of labelForms) {
-      if (boundaryPattern(form).test(text)) return true
-    }
-  }
-  return false
-}
-
-function tokenMentionedInQuestion(question: string, token: string): boolean {
-  if (token.length <= 2) return false
-  const tokenForms = [...new Set([token.toLowerCase(), foldDiacritics(token).toLowerCase()])]
-  for (const text of mentionTexts(question)) {
-    for (const form of tokenForms) {
-      if (boundaryPattern(form).test(text)) return true
-    }
-  }
-  return false
-}
-
-/** Token appears inside another province's full phrase already matched in this question. */
-function tokenConsumedByFullLabel(question: string, map: GameState, token: string): boolean {
-  const lowerToken = token.toLowerCase()
-  for (const province of map.provinces) {
-    for (const label of provinceLabels(province)) {
-      if (!fullLabelMentionedInQuestion(question, label)) continue
-      const words = label
-        .toLowerCase()
-        .split(/[\s-]+/)
-        .filter((part) => part.length > 2)
-      if (words.length > 1 && words.includes(lowerToken)) return true
-    }
-  }
-  return false
-}
-
-function tokenFallbackMentionedInQuestion(question: string, map: GameState, label: string): boolean {
-  const tokens = label
-    .toLowerCase()
-    .split(/[\s-]+/)
-    .filter((part) => part.length > 2)
-  const candidates = tokens.length > 0 ? tokens : [label.toLowerCase()]
-  return candidates.some((token) => {
-    if (GENERIC_LABEL_TOKENS.has(token)) return false
-    return !tokenConsumedByFullLabel(question, map, token) && tokenMentionedInQuestion(question, token)
-  })
-}
-
-function provinceLabels(province: GameState["provinces"][number]): string[] {
-  const catalog = CATALOG_BY_ID[province.id]
-  return [...new Set([province.id, province.name, ...(catalog?.aliases ?? [])])]
-}
-
-/** Catalog names, ids, and aliases (ASCII fold) mentioned in player text. */
-export function collectMentionedProvinceIds(map: GameState, question: string): string[] {
-  const fullMatch: string[] = []
-  for (const province of map.provinces) {
-    if (provinceLabels(province).some((label) => fullLabelMentionedInQuestion(question, label))) {
-      fullMatch.push(province.id)
-    }
-  }
-  const uniqueFull = new Set(fullMatch)
-
-  const tokenMatch: string[] = []
-  for (const province of map.provinces) {
-    if (uniqueFull.has(province.id)) continue
-    if (provinceLabels(province).some((label) => tokenFallbackMentionedInQuestion(question, map, label))) {
-      tokenMatch.push(province.id)
-    }
-  }
-  return [...new Set([...uniqueFull, ...tokenMatch])]
-}
-
-function provinceIdFromLooseLabel(map: GameState, raw: string): string | null {
-  const needle = raw.trim()
-  if (!needle) return null
-  const mentioned = collectMentionedProvinceIds(map, needle)
-  if (mentioned.length === 1) return mentioned[0]!
-  if (mentioned.length > 1) {
-    const foldedNeedle = foldDiacritics(needle).toLowerCase()
-    const exact = mentioned.find((id) => id === needle.toLowerCase() || foldDiacritics(provinceLabel(id)).toLowerCase() === foldedNeedle)
-    if (exact) return exact
-  }
-  for (const province of map.provinces) {
-    if (provinceLabels(province).some((label) => fullLabelMentionedInQuestion(needle, label))) {
-      return province.id
-    }
-  }
-  for (const province of map.provinces) {
-    if (provinceLabels(province).some((label) => tokenFallbackMentionedInQuestion(needle, map, label))) {
-      return province.id
-    }
-  }
-  return null
-}
-
 /** Pick origin/destination from the question wording — not catalog iteration order. */
 export function resolveReachabilityEndpoints(
   map: GameState,
@@ -1732,6 +1629,198 @@ function rulesExplainSelectedProvince(
   }
 }
 
+/**
+ * Question-first routing for the offline/rules coach: answer the player's actual
+ * question (safety of a named/empty province, supply, a specific queued attack,
+ * what changed last fortnight, objectives) from engine numbers before any
+ * generic strongest-contact fallback. Returns null when no intent matches.
+ */
+function rulesQuestionReply(
+  map: GameState,
+  situation: Situation,
+  selectedProvinceId: string | null,
+  log: TurnRecord[],
+  messages: AdvisorChatMessage[],
+  queued: PlayerOrder[],
+  latest: string,
+): RulesCoachResult | null {
+  const lower = latest.toLowerCase()
+  const mentioned = mentionedProvinceIdsForQuestion(map, latest, selectedProvinceId)
+  const targetId = mentioned[0] ?? null
+  const target = targetId ? findProvince(map, targetId) : null
+  const queuedAttacks = queued.filter(
+    (order): order is Extract<PlayerOrder, { type: "attack" }> => order.type === "attack",
+  )
+
+  if (/what changed|changed since|since (?:the )?last|what happened since/.test(lower)) {
+    return {
+      reply: `${renderSinceLastTurnLine(log, mentioned)} What does that change force you to give up elsewhere?`,
+      followUp: null,
+      highlights: targetId ? [{ provinceId: targetId }] : [{ uiId: "chronicle-log-toggle" }],
+      stance: "brief",
+    }
+  }
+
+  const asksSafe =
+    /safe|empty|unguarded|can i leave|leave (?:it|that|this|.+){0,30}(?:empty|alone|unguarded)|defend|invade|attacked|hold out|survive/.test(
+      lower,
+    )
+  if (asksSafe && target && target.controller === "central") {
+    const name = provinceLabel(target.id)
+    const central = factionStrength(target, "central")
+    const foe = strongestFoeNeighbor(map, target)
+    const queuedOut = queuedAttacks.some((order) => order.from === target.id)
+    if (central === 0) {
+      const foeBit = foe
+        ? `, and ${provinceLabel(foe.province.id)} next door still fields ${foe.strength} strength at supply ${foe.province.supply}`
+        : ""
+      const previewBit = foe?.preview?.empty
+        ? ` — a Russian march from there would meet an undefended province`
+        : foe?.preview && Number.isFinite(foe.preview.ratio)
+          ? ` — its attack preview reads ${formatUiOddsForAdvisor(foe.preview)} for Russia against that empty garrison`
+          : ""
+      return {
+        reply: `No — not on the current board. ${name} is empty of Central formations${foeBit}${previewBit}${queuedOut ? ", and your queue already marches out of it" : ""}. What were you counting on to cover ${name}?`,
+        followUp: null,
+        highlights: [{ provinceId: target.id }],
+        stance: "warn",
+      }
+    }
+    const foeBit = foe
+      ? `, against ${provinceLabel(foe.province.id)} next door at ${foe.strength} strength (supply ${foe.province.supply})`
+      : ", and no Russian neighbor fields a marchable garrison"
+    return {
+      reply: `On the figures I have, yes — ${name} holds ${central} Central strength at supply ${target.supply} with ${fortLevelPhrase(target.fort)}${foeBit}. What would make you pull that garrison away?`,
+      followUp: null,
+      highlights: [{ provinceId: target.id }],
+      stance: "confirm",
+    }
+  }
+
+  const supplyWord = /supply|starv|cut off/.test(lower)
+  if (supplyWord) {
+    const supplyId =
+      queuedAttacks.find((order) => mentioned.includes(order.from))?.from ??
+      queuedAttacks.find((order) => mentioned.includes(order.target))?.from ??
+      targetId ??
+      selectedProvinceId ??
+      [...map.provinces]
+        .filter((province) => province.controller === "central")
+        .sort((a, b) => a.supply - b.supply)[0]?.id ??
+      null
+    const province = supplyId ? findProvince(map, supplyId) : null
+    if (province) {
+      const name = provinceLabel(province.id)
+      const queuedHere = queuedAttacks.some((order) => order.from === province.id)
+      if (province.supply < 30) {
+        return {
+          reply: `${name} supply is ${province.supply} — below the 30 a march needs, so a column leaving there is rejected outright this fortnight${queuedHere ? ", including the march you have queued from there" : ""}. What else can that garrison do while supply is rebuilt?`,
+          followUp: null,
+          highlights: [{ provinceId: province.id }],
+          stance: "warn",
+        }
+      }
+      if (province.supply < CONVERGING_FLANK_MIN_SUPPLY) {
+        return {
+          reply: `${name} supply is ${province.supply}: over the 30 march floor, but under ${CONVERGING_FLANK_MIN_SUPPLY}, so a converging attack from there earns no flank bonus and its columns fight at reduced strength. What were you expecting that supply to carry?`,
+          followUp: null,
+          highlights: [{ provinceId: province.id }],
+          stance: "probe",
+        }
+      }
+      return {
+        reply: `${name} supply is ${province.supply} — fed enough to march this fortnight and to count in a converging attack. What push were you going to feed from there?`,
+        followUp: null,
+        highlights: [{ provinceId: province.id }],
+        stance: "confirm",
+      }
+    }
+  }
+
+  if (/odds|chance|sound|work|fail|attack|strong enough|good enough/.test(lower) && queuedAttacks.length) {
+    const oddsByTarget = queuedAttackOddsByTarget(map, queued, messages)
+    for (const [queuedTargetId, oddsRow] of oddsByTarget) {
+      const prongs = queuedAttacks.filter((order) => order.target === queuedTargetId)
+      const matchesQuestion =
+        mentioned.includes(queuedTargetId) ||
+        prongs.some((order) => mentioned.includes(order.from)) ||
+        (mentioned.length === 0 && oddsByTarget.size === 1)
+      if (!matchesQuestion) continue
+      const targetName = provinceLabel(queuedTargetId)
+      const phrase = oddsRow.phrase
+      const evidence = phrase?.startsWith("REJECTED")
+        ? `The engine would reject that march into ${targetName}: ${phrase.replace(/^REJECTED —\s*/, "")}`
+        : phrase
+          ? `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}.`
+          : `You have a column queued into ${targetName}.`
+      const fromProvince = findProvince(map, prongs[0]?.from ?? "")
+      const supplyBit =
+        fromProvince && fromProvince.supply >= 30 && fromProvince.supply < CONVERGING_FLANK_MIN_SUPPLY
+          ? ` ${provinceLabel(fromProvince.id)} marches at supply ${fromProvince.supply}, under ${CONVERGING_FLANK_MIN_SUPPLY}, so no converging flank bonus counts from there.`
+          : ""
+      const exposed = unguardedCentralProvinces(map).find(
+        (province) => province.id !== queuedTargetId && !prongs.some((order) => order.from === province.id),
+      )
+      const exposedFoe = exposed ? strongestFoeNeighbor(map, exposed) : null
+      const exposedBit = exposed
+        ? ` Off that axis, ${provinceLabel(exposed.id)} sits empty of Central formations${exposedFoe ? ` next to ${provinceLabel(exposedFoe.province.id)} at ${exposedFoe.strength} strength` : ""} — does that gap change the price of this attack?`
+        : ""
+      return {
+        reply: `What does that figure change if ${targetName} holds? ${evidence}${supplyBit}${exposedBit}`,
+        followUp: null,
+        highlights: [{ provinceId: queuedTargetId }],
+      }
+    }
+  }
+
+  if (/objective|victory points|\bvp\b|winning|win this|score/.test(lower) && !target) {
+    const nextBit = situation.next
+      ? ` Next object is ${situation.next.name} by ${situation.next.date}${situation.next.overdue ? " — that date has passed" : ""}.`
+      : " No eastern object remains on the board."
+    return {
+      reply: `Eastern victory points stand at ${situation.captured} of ${situation.available}.${nextBit} ${situation.homeName} is ${situation.homeHeld ? "still held" : "not in Central hands"}. Which of those are you trading away?`,
+      followUp: null,
+      highlights: [{ uiId: "ohl-toggle" }],
+      stance: "brief",
+    }
+  }
+
+  if (target) {
+    const name = provinceLabel(target.id)
+    const central = factionStrength(target, "central")
+    const enemy = factionStrength(target, "russia")
+    const foe = strongestFoeNeighbor(map, target)
+    const foeBit = foe
+      ? ` Strongest hostile neighbor: ${provinceLabel(foe.province.id)} fields ${foe.strength} at supply ${foe.province.supply}.`
+      : ""
+    const touching = queued
+      .flatMap((order) => {
+        if (order.type === "attack" && (order.from === target.id || order.target === target.id))
+          return [`attack ${provinceLabel(order.from)}→${provinceLabel(order.target)}`]
+        if (order.type === "fortify" && order.provinceId === target.id)
+          return [`fortify ${name}`]
+        if (order.type === "move" && order.to === target.id) return [`move into ${name}`]
+        return []
+      })
+      .slice(0, 3)
+    const legal =
+      target.controller === "central"
+        ? legalTargets(map, target.id, playerOrdersToQueued(queued)).attack
+        : []
+    const legalBit = legal.length
+      ? ` Orderable attack from there: ${legal.map(provinceLabel).join(", ")}.`
+      : ""
+    return {
+      reply: `${name} is ${target.controller}-held at supply ${target.supply} with ${fortLevelPhrase(target.fort)}; ${central} Central strength${enemy ? `, ${enemy} Russian strength` : ""}.${foeBit} Queued touching ${name}: ${touching.length ? touching.join("; ") : "none"}.${legalBit} What are you weighing at ${name}?`,
+      followUp: null,
+      highlights: [{ provinceId: target.id }],
+      stance: "brief",
+    }
+  }
+
+  return null
+}
+
 function rulesCoach(
   map: GameState,
   situation: Situation,
@@ -1740,7 +1829,7 @@ function rulesCoach(
   log: TurnRecord[],
   messages: AdvisorChatMessage[],
   queued: PlayerOrder[],
-): { reply: string; followUp: string | null; highlights: CoachHighlight[] } {
+): RulesCoachResult {
   const latest = [...messages].reverse().find((message) => message.role === "user")?.content ?? ""
   const lower = latest.toLowerCase()
   const queue = playerOrdersToQueued(queued)
@@ -1871,6 +1960,9 @@ function rulesCoach(
     }
   }
 
+  const questioned = rulesQuestionReply(map, situation, selectedProvinceId, log, messages, queued, latest)
+  if (questioned) return questioned
+
   const queuedAttacks = queued.filter((order) => order.type === "attack")
   if (situation.queue.length || queuedAttacks.length) {
     const oddsByTarget = queuedAttackOddsByTarget(map, queued, messages)
@@ -1882,11 +1974,20 @@ function rulesCoach(
         oddsRow.rejectedProngs.length && oddsPhrase && !oddsPhrase.startsWith("REJECTED")
           ? ` ${oddsRow.rejectedProngs.length === 1 ? "One prong was rejected" : "Some prongs were rejected"}: ${oddsRow.rejectedProngs.join("; ")}.`
           : ""
-      const evidence = oddsPhrase?.startsWith("REJECTED")
+      const baseEvidence = oddsPhrase?.startsWith("REJECTED")
         ? `The engine would reject that march: ${oddsPhrase.replace(/^REJECTED —\s*/, "")}`
         : oddsPhrase
           ? `${oddsPhrase.charAt(0).toUpperCase()}${oddsPhrase.slice(1)}.${rejectedNote}`
           : `You have a column queued into ${target}.`
+      const exposedProvince = unguardedCentralProvinces(map).find(
+        (province) =>
+          province.id !== targetId &&
+          !queuedAttacks.some((order) => order.from === province.id),
+      )
+      const exposedFoe = exposedProvince ? strongestFoeNeighbor(map, exposedProvince) : null
+      const evidence = exposedProvince
+        ? `${baseEvidence} Off that axis, ${provinceLabel(exposedProvince.id)} sits empty of Central formations${exposedFoe ? ` next to ${provinceLabel(exposedFoe.province.id)} at ${exposedFoe.strength} strength` : ""}.`
+        : baseEvidence
       const affirmsPlan = /^(?:yes|yep|yeah|ok|okay|sure|agreed|we(?:'ll| will| can)|deal with)\b/i.test(
         lower.trim(),
       )
@@ -1940,7 +2041,9 @@ function rulesCoach(
   }
 
   const weak = strongestDispatchContact(situation, map)
-  if (weak) {
+  const asksBestAxis =
+    /best|strongest|weakest|where.*(?:attack|strike|push|march)|what.*(?:do|should)|tell me/.test(lower)
+  if (weak && asksBestAxis) {
     const suffix = contactOddsSuffix(messages, map, weak.targetId, weak.empty, Number.isFinite(weak.ratio))
     const oddsBit = Number.isFinite(weak.ratio)
       ? ` at about ${trimRatio(String(weak.ratio))}:1${suffix}`
@@ -1948,7 +2051,7 @@ function rulesCoach(
         ? suffix.replace(/^ /, ", ")
         : suffix
     return {
-      reply: `What axis are you weighing this fortnight? ${weak.fromName} into ${weak.targetName} is the strongest contact${oddsBit}.`,
+      reply: `${intentQuestionForTarget(weak.targetName)} ${weak.fromName} into ${weak.targetName} is the strongest contact${oddsBit}.`,
       followUp: null,
       highlights: [{ provinceId: weak.targetId }],
     }

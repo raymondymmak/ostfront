@@ -118,6 +118,48 @@ describe("AdvisorPanel state retention", () => {
     )
   })
 
+  it("restores the coach stance from history and never leaves the stance field absent", async () => {
+    const state = createInitialState()
+    sessionStorage.setItem(
+      "ostfront-advisor-v1",
+      JSON.stringify([
+        { role: "user", content: "Is Krakow safe?", followUp: null },
+        {
+          role: "advisor",
+          content: "No — Krakow is empty of Central formations.",
+          followUp: null,
+          highlights: [{ provinceId: "krakow" }],
+          stance: "warn",
+        },
+        { role: "advisor", content: "Older reply stored before stances persisted.", followUp: null },
+      ]),
+    )
+    await act(async () => {
+      root.render(
+        <AdvisorPanel
+          open
+          embedded
+          gameId={"a".repeat(32)}
+          state={state}
+          queue={[]}
+          selectedProvinceId={null}
+          closed={false}
+          epoch={1}
+          onClose={() => {}}
+          onHighlights={() => {}}
+        />,
+      )
+    })
+    const replies = host.querySelectorAll('[data-testid="advisor-reply"]')
+    expect(replies).toHaveLength(2)
+    expect(replies[0]?.getAttribute("data-coach-stance")).toBe("warn")
+    // Legacy stored reply without a stance still renders a valid stance field.
+    expect(replies[1]?.getAttribute("data-coach-stance")).toBe("brief")
+    for (const reply of replies) {
+      expect(reply.getAttribute("data-coach-stance")).not.toBe("absent")
+    }
+  })
+
   it("clears busy state and shows a retryable message when the advisor call times out", async () => {
     vi.useFakeTimers()
     const state = createInitialState()

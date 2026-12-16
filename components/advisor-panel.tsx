@@ -30,6 +30,7 @@ function readHistory(): ChatTurn[] {
         content: item.content,
         followUp: typeof item.followUp === "string" ? item.followUp : null,
         highlights: Array.isArray(item.highlights) ? item.highlights : undefined,
+        stance: coachStanceOrNull(item.stance),
       }))
   } catch {
     return []
@@ -57,6 +58,13 @@ type AdvisorPanelProps = {
   onHighlights: (highlights: CoachHighlight[]) => void
   /** When true, fill a floating window (no absolute map-corner chrome). */
   embedded?: boolean
+}
+
+const COACH_STANCES = new Set(["probe", "warn", "confirm", "brief"])
+
+/** Every advisor reply carries a harness stance; never leave the field absent. */
+function coachStanceOrNull(value: unknown): string | null {
+  return typeof value === "string" && COACH_STANCES.has(value) ? value : null
 }
 
 const ADVISOR_FAIL_BANNER =
@@ -121,6 +129,7 @@ export function AdvisorPanel({
         content: message.content,
         followUp: message.followUp ?? null,
         highlights: message.highlights,
+        stance: message.role === "advisor" ? (message.stance ?? "brief") : null,
       }))
       window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(slim))
     } catch {
@@ -151,6 +160,7 @@ export function AdvisorPanel({
           {
             role: "advisor" as const,
             content: "Start a campaign before you ask the chief of staff.",
+            stance: "brief",
           },
         ].slice(-HISTORY_KEEP),
       )
@@ -218,7 +228,7 @@ export function AdvisorPanel({
             content: payload.reply as string,
             followUp: payload.followUp ?? null,
             highlights,
-            stance: typeof payload.stance === "string" ? payload.stance : null,
+            stance: coachStanceOrNull(payload.stance) ?? "brief",
           },
         ].slice(-HISTORY_KEEP),
       )
@@ -287,7 +297,7 @@ export function AdvisorPanel({
                 message.role === "user" ? "text-sm text-ink/75" : "text-sm leading-6 whitespace-pre-wrap"
               }
               data-testid={message.role === "advisor" ? "advisor-reply" : undefined}
-              data-coach-stance={message.role === "advisor" ? message.stance ?? undefined : undefined}
+              data-coach-stance={message.role === "advisor" ? (message.stance ?? "brief") : undefined}
             >
               {message.role === "user" ? `You: ${message.content}` : message.content}
             </p>
