@@ -20,7 +20,7 @@ import { listedStrength } from "@/lib/engine/echelon"
 import { shortProvinceName, strengthLabelOffset } from "@/lib/map/labels"
 import { RAIL_STYLE, railLines, type RailEnd } from "@/lib/map/rail-lines"
 import { cursorHoverText, cursorTipPosition } from "@/lib/ui/map-hover"
-import { clickProvince } from "@/lib/ui/click-order"
+import { armedClickOrigin, clickProvince } from "@/lib/ui/click-order"
 import type { FrontEmphasis } from "@/lib/ui/front-emphasis"
 import { previewMarch } from "@/lib/ui/legal-targets"
 import { provincePaintProperties, resolvedFill, roleFor, type PaintOverlayMode } from "@/lib/map/province-paint"
@@ -157,12 +157,16 @@ export function SvgMap({
     }
     if (!target) return
     // Click (down+up on the same province): arm, queue from an armed origin,
-    // or disarm when the armed province is clicked again.
-    const result = clickProvince({ pendingId: clickOriginRef.current }, target)
-    if (result.action === "order") {
+    // or disarm when the armed province is clicked again. An origin with a
+    // queued order is no longer armed; an illegal target click re-arms.
+    const armed = armedClickOrigin(clickOriginRef.current, orders)
+    const result = clickProvince({ pendingId: armed }, target)
+    const legalOrder =
+      result.action === "order" && previewMarch({ provinces, treasury }, orders, result.from, result.to).ok
+    if (legalOrder && result.action === "order") {
       setClickOrigin(null)
       onDraw(result.from, result.to)
-    } else if (result.action === "select") {
+    } else if (result.action === "select" || result.action === "order") {
       setClickOrigin(target)
       onSelect(target)
     } else {
