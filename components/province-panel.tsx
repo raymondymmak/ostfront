@@ -5,7 +5,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
-import { objectiveValue } from "@/lib/data/objectives"
+import { fortDisplay } from "@/lib/ui/fort-display"
+import { objectiveDisplay } from "@/lib/ui/objective-display"
 import { ordersLocked } from "@/lib/finale"
 import { describeProvinceIncome, provinceIncomeDetail, RECRUIT, recruitmentYard } from "@/lib/engine/economy"
 import { combinedEngagementOdds, engagementOdds, type EngagementPreview } from "@/lib/engine/turn"
@@ -73,8 +74,16 @@ export function ProvincePanel({
             {province.depot && province.controller === province.depot && (
               <Badge>Depot</Badge>
             )}
-            {objectiveValue(state.scenario, province.id) > 0 && (
-              <Badge variant="outline">★ {objectiveValue(state.scenario, province.id)} VP</Badge>
+            {objectiveDisplay(state.scenario, province.id) && (
+              <Badge
+                variant="outline"
+                data-testid="objective-badge"
+                data-counts-toward-score={
+                  objectiveDisplay(state.scenario, province.id)?.countsTowardScore ? "true" : "false"
+                }
+              >
+                {objectiveDisplay(state.scenario, province.id)?.label}
+              </Badge>
             )}
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -88,8 +97,8 @@ export function ProvincePanel({
         <p className="text-sm" data-testid="province-yield">
           {provinceYieldText(province)}
         </p>
-        <p className="text-sm">
-          Fortification {province.fort} / 3
+        <p className="text-sm" data-testid="province-fortification">
+          {fortDisplay(province).text}
           {province.supply < 30 && province.units.length > 0
             ? " · formations here cannot advance"
             : ""}

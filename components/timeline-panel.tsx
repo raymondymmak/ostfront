@@ -7,7 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { chronicleFollowsLatest } from "@/lib/chronicle-scroll"
 import { logisticsForPhase, type FinalePhase } from "@/lib/finale"
 import { FACTION_LABEL } from "@/lib/format"
-import { routineLog, routineLogByTurn } from "@/lib/news/select"
+import { isBattleRoutineLine, isSupplyRoutineLine, routineLog, routineLogByTurn } from "@/lib/news/select"
 import type { TurnRecord } from "@/lib/types"
 
 type TimelinePanelProps = {
@@ -113,7 +113,13 @@ export function TimelinePanel({
                     {group.lines.map((line) => (
                       <li
                         key={`${group.turn}-${line}`}
-                        className="line-clamp-2 rounded border border-border/60 bg-muted/40 px-2 py-1 text-xs leading-snug text-foreground"
+                        data-testid={isBattleRoutineLine(line) ? "chronicle-battle" : "chronicle-routine-row"}
+                        data-supply={isSupplyRoutineLine(line) ? "true" : undefined}
+                        className={
+                          isBattleRoutineLine(line)
+                            ? "line-clamp-2 rounded border border-primary/50 bg-primary/10 px-2 py-1 text-xs font-semibold leading-snug text-foreground"
+                            : "line-clamp-2 rounded border border-border/60 bg-muted/40 px-2 py-1 text-xs leading-snug text-muted-foreground"
+                        }
                       >
                         {line}
                       </li>
@@ -186,7 +192,13 @@ export function TimelinePanel({
                 {routineLog(record).map((line) => (
                   <li
                     key={line}
-                    className="truncate rounded border border-border/60 bg-muted/40 px-2 py-1 text-xs leading-snug text-foreground"
+                    data-testid={isBattleRoutineLine(line) ? "chronicle-battle" : "chronicle-routine-row"}
+                    data-supply={isSupplyRoutineLine(line) ? "true" : undefined}
+                    className={
+                      isBattleRoutineLine(line)
+                        ? "truncate rounded border border-primary/50 bg-primary/10 px-2 py-1 text-xs font-semibold leading-snug text-foreground"
+                        : "truncate rounded border border-border/60 bg-muted/40 px-2 py-1 text-xs leading-snug text-muted-foreground"
+                    }
                     title={line}
                   >
                     {line}

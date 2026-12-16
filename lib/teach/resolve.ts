@@ -34,7 +34,7 @@ import { analyzeOrders } from "@/lib/teach/plan"
 import { lessonMeta } from "@/lib/teach/lessons"
 import { analyzeSupplyLesson } from "@/lib/teach/supply-plan"
 import { buildSupplyTeachFeedback, mergeSupplyFeedbackShell } from "@/lib/teach/supply-feedback"
-import type { PlayerOrder, TurnRecord } from "@/lib/types"
+import type { Difficulty, PlayerOrder, TurnRecord } from "@/lib/types"
 
 export type TeachResolveResult = {
   state: ReturnType<typeof authoritativeLessonState>
@@ -61,6 +61,7 @@ export async function teachResolveTurn(
   prediction: string,
   selectedProvinceIds: string[],
   priorAttemptId?: string,
+  difficulty: Difficulty = "easy",
 ): Promise<TeachResolveResult> {
   const predictionCheck = validatePrediction(prediction)
   if (!predictionCheck.ok) {
@@ -69,7 +70,7 @@ export async function teachResolveTurn(
 
   const priorBelief = priorAttemptId ? await loadBeliefForAttempt(priorAttemptId) : null
 
-  const state = authoritativeLessonState(lessonId, variant)
+  const state = authoritativeLessonState(lessonId, variant, difficulty)
   const interpreted = interpretOrders(state, orders)
   const emptyStaff = { narration: "", proposals: [], events: [], diplomacy: [] as string[] }
   const gm = buildStaffTurn(state, emptyStaff, interpreted)
@@ -204,11 +205,12 @@ export async function teachCoachBeforeResolve(
   reasoning: string,
   prediction: string,
   priorAttemptId?: string,
+  difficulty: Difficulty = "easy",
 ) {
   if (variant === "silent") {
     return { blocked: true as const, reason: "Coach is silent before resolve in this variation." }
   }
-  const state = authoritativeLessonState(lessonId, variant)
+  const state = authoritativeLessonState(lessonId, variant, difficulty)
   const plan = analyzeOrders(state, orders)
   const meta = lessonMeta(lessonId, variant)
   const dispatch = buildLessonDispatch(state, meta, plan, orders, TEACH_GUIDED_COMBAT_ROLL)

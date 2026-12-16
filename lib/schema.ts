@@ -239,9 +239,12 @@ export const TeachLessonIdSchema = z.enum(["converging-lublin", "supply-tradeoff
 
 export const TeachVariantSchema = z.enum(["guided", "silent"])
 
+export const TeachDifficultySchema = z.enum(["easy", "normal", "hard"])
+
 export const TeachSessionQuerySchema = z.object({
   lessonId: TeachLessonIdSchema,
   variant: TeachVariantSchema.default("guided"),
+  difficulty: TeachDifficultySchema.default("easy"),
   priorAttemptId: z
     .string()
     .regex(/^[a-f0-9]{16}$/)
@@ -252,6 +255,7 @@ export const TeachResolveRequestSchema = z
   .object({
     lessonId: TeachLessonIdSchema,
     variant: TeachVariantSchema,
+    difficulty: TeachDifficultySchema.default("easy"),
     orders: z.array(PlayerOrderSchema).max(12),
     reasoning: z.string().max(2000).default(""),
     prediction: z.string().max(800),
@@ -266,6 +270,7 @@ export const TeachResolveRequestSchema = z
 export const TeachHintRequestSchema = z.object({
   lessonId: TeachLessonIdSchema,
   variant: TeachVariantSchema.default("guided"),
+  difficulty: TeachDifficultySchema.default("easy"),
   level: z.number().int().min(1).max(3),
 })
 
@@ -273,6 +278,7 @@ export const TeachCoachRequestSchema = z
   .object({
     lessonId: TeachLessonIdSchema,
     variant: TeachVariantSchema.default("guided"),
+    difficulty: TeachDifficultySchema.default("easy"),
     orders: z.array(PlayerOrderSchema).max(12),
     reasoning: z.string().max(2000).default(""),
     prediction: z.string().max(800).default(""),

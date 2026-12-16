@@ -1,7 +1,33 @@
 import { CATALOG_BY_ID } from "@/lib/data/catalog"
 import { applySupply, createInitialState } from "@/lib/data/scenario"
 import { findProvince } from "@/lib/engine/turn"
-import type { GameState, PlayerOrder, Unit } from "@/lib/types"
+import type { Difficulty, GameState, PlayerOrder, Unit } from "@/lib/types"
+
+export type TeachDifficulty = Difficulty
+
+/**
+ * Lesson boards were authored against the old hard-coded easy setup, so
+ * difficulty scales the Russian defenders relative to that authored board
+ * using the campaign factors from `createInitialState` (easy 0.84, normal
+ * 1, hard 1.28; morale −4 / 0 / +3) normalised so easy = authored board.
+ */
+const TEACH_DIFFICULTY_SCALE: Record<TeachDifficulty, { factor: number; morale: number }> = {
+  easy: { factor: 1, morale: 0 },
+  normal: { factor: 1 / 0.84, morale: 4 },
+  hard: { factor: 1.28 / 0.84, morale: 7 },
+}
+
+export function teachDefenderForDifficulty(
+  strength: number,
+  morale: number,
+  difficulty: TeachDifficulty,
+): { strength: number; morale: number } {
+  const scale = TEACH_DIFFICULTY_SCALE[difficulty]
+  return {
+    strength: Math.max(1, Math.min(100, Math.round(strength * scale.factor))),
+    morale: Math.max(0, Math.min(100, morale + scale.morale)),
+  }
+}
 
 export const CONVERGING_LUBLIN_ID = "converging-lublin" as const
 export const SUPPLY_TRADEOFF_ID = "supply-tradeoff" as const
@@ -36,14 +62,15 @@ function unit(partial: Unit): Unit {
 export function authoritativeLessonState(
   lessonId: TeachLessonId,
   variant: TeachVariant,
+  difficulty: TeachDifficulty = "easy",
 ): GameState {
   if (lessonId === SUPPLY_TRADEOFF_ID) {
-    return authoritativeSupplyLessonState(variant)
+    return authoritativeSupplyLessonState(variant, difficulty)
   }
   if (lessonId !== CONVERGING_LUBLIN_ID) {
     throw new Error(`Unknown teaching lesson: ${lessonId}`)
   }
-  const state = createInitialState("easy")
+  const state = createInitialState(difficulty)
   state.turn = 0
   state.date = "2 May 1915"
   state.seed = variant === "guided" ? 19150502 : 19150503
@@ -106,14 +133,15 @@ export function authoritativeLessonState(
 
   const lublin = findProvince(state, "lublin")!
   lublin.fort = variant === "guided" ? 2 : lublin.fort
+  const xxiv = teachDefenderForDifficulty(variant === "guided" ? 82 : 68, 66, difficulty)
   lublin.units = [
     unit({
       id: "teach-xxiv",
       name: "XXIV Corps",
       faction: "russia",
       kind: "infantry",
-      strength: variant === "guided" ? 82 : 68,
-      morale: 66,
+      strength: xxiv.strength,
+      morale: xxiv.morale,
     }),
   ]
 
@@ -122,8 +150,8 @@ export function authoritativeLessonState(
 }
 
 /** Supply lesson: Heavy Corps on Katowice (lower supply) vs lean column from Kraków depot rail. */
-function authoritativeSupplyLessonState(variant: TeachVariant): GameState {
-  const state = createInitialState("easy")
+function authoritativeSupplyLessonState(variant: TeachVariant, difficulty: TeachDifficulty): GameState {
+  const state = createInitialState(difficulty)
   state.turn = 0
   state.date = "2 May 1915"
   state.seed = variant === "guided" ? 19150510 : 19150511
@@ -164,14 +192,15 @@ function authoritativeSupplyLessonState(variant: TeachVariant): GameState {
   ]
 
   const kielce = findProvince(state, "kielce")!
+  const defender = teachDefenderForDifficulty(variant === "guided" ? 32 : 34, 68, difficulty)
   kielce.units = [
     unit({
       id: "teach-def",
       name: "Russian IX",
       faction: "russia",
       kind: "infantry",
-      strength: variant === "guided" ? 32 : 34,
-      morale: 68,
+      strength: defender.strength,
+      morale: defender.morale,
     }),
   ]
 

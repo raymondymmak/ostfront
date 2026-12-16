@@ -152,4 +152,9 @@ export function selectNewsEvents(prev: GameState, next: GameState, record: TurnR
   return drafts.slice(0, MAX_NEWS).map((draft) => buildEvent(draft, prev, next, record))
 }
 
-export { routineLog, routineLogByTurn } from "@/lib/news/routine-copy"
+export {
+  isBattleRoutineLine,
+  isSupplyRoutineLine,
+  routineLog,
+  routineLogByTurn,
+} from "@/lib/news/routine-copy"

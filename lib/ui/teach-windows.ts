@@ -196,7 +196,27 @@ export function focusTeachWindow(
   id: TeachWindowId,
 ): TeachWindowState[] {
   const z = nextZ(windows)
-  return windows.map((item) => (item.id === id ? { ...item, open: true, z } : item))
+  const wasOpen = windows.find((item) => item.id === id)?.open ?? false
+  const focused = windows.map((item) => (item.id === id ? { ...item, open: true, z } : item))
+  if (wasOpen || id === "orders") return focused
+  const orders = focused.find((item) => item.id === "orders")
+  const target = focused.find((item) => item.id === id)
+  if (!orders?.open || !target) return focused
+  const rect = (item: TeachWindowState) => ({
+    x: item.x,
+    y: item.y,
+    w: item.width ?? TEACH_WINDOW_SIZE_HINTS[item.id].w,
+    h: item.height ?? TEACH_WINDOW_SIZE_HINTS[item.id].h,
+  })
+  if (!rectsOverlap(rect(target), rect(orders))) return focused
+  const o = rect(orders)
+  const t = rect(target)
+  const leftX = o.x - t.w - 8
+  const next =
+    leftX >= TABLE_WINDOW_MARGIN
+      ? { x: leftX, y: target.y }
+      : { x: TABLE_WINDOW_MARGIN, y: o.y + o.h + 8 }
+  return focused.map((item) => (item.id === id ? { ...item, ...next } : item))
 }
 
 export function closeTeachWindow(

@@ -20,6 +20,8 @@ import { listedStrength } from "@/lib/engine/echelon"
 import { shortProvinceName, strengthLabelOffset } from "@/lib/map/labels"
 import { RAIL_STYLE, railLines, type RailEnd } from "@/lib/map/rail-lines"
 import { cursorHoverText, cursorTipPosition } from "@/lib/ui/map-hover"
+import { clickProvince } from "@/lib/ui/click-order"
+import type { FrontEmphasis } from "@/lib/ui/front-emphasis"
 import { previewMarch } from "@/lib/ui/legal-targets"
 import { provincePaintProperties, resolvedFill, roleFor, type PaintOverlayMode } from "@/lib/map/province-paint"
 import { TARGET_HIGHLIGHT_FADE_MS } from "@/lib/map/target-highlight"
@@ -37,6 +39,7 @@ type SvgMapProps = {
   showRails: boolean
   targetIds?: { move: string[]; attack: string[]; canOrder: boolean }
   targetHoverNote?: (provinceId: string, base: string) => string
+  frontEmphasis?: FrontEmphasis
   onSelect: (id: string) => void
   onDraw: (from: string, to: string) => void
 }
@@ -52,6 +55,7 @@ export function SvgMap({
   showRails,
   targetIds,
   targetHoverNote,
+  frontEmphasis,
   onSelect,
   onDraw,
 }: SvgMapProps) {
@@ -64,6 +68,12 @@ export function SvgMap({
   const [preview, setPreview] = useState<[number, number] | null>(null)
   const [hoverTargetId, setHoverTargetId] = useState<string | null>(null)
   const [hoverTip, setHoverTip] = useState<{ text: string; x: number; y: number } | null>(null)
+  const [clickOriginId, setClickOriginId] = useState<string | null>(null)
+  const clickOriginRef = useRef<string | null>(null)
+  const setClickOrigin = (id: string | null) => {
+    clickOriginRef.current = id
+    setClickOriginId(id)
+  }
 
   const view = useMemo(() => {
     const [minLon, minLat, maxLon, maxLat] = VIEW_BBOX
@@ -138,9 +148,27 @@ export function SvgMap({
     const from = originIdRef.current
     clearDrag()
     if (!from) return
-    // Non-neighbors still call onDraw so the shell can cancel with a hint (no queue).
-    if (target && target !== from) onDraw(from, target)
-    else if (target) onSelect(target)
+    if (target && target !== from) {
+      // Drag from `from` to `target`; any armed click origin is superseded.
+      setClickOrigin(null)
+      // Non-neighbors still call onDraw so the shell can cancel with a hint (no queue).
+      onDraw(from, target)
+      return
+    }
+    if (!target) return
+    // Click (down+up on the same province): arm, queue from an armed origin,
+    // or disarm when the armed province is clicked again.
+    const result = clickProvince({ pendingId: clickOriginRef.current }, target)
+    if (result.action === "order") {
+      setClickOrigin(null)
+      onDraw(result.from, result.to)
+    } else if (result.action === "select") {
+      setClickOrigin(target)
+      onSelect(target)
+    } else {
+      setClickOrigin(null)
+      onSelect(target)
+    }
   }
 
   function onArrowPointerMove(event: ReactPointerEvent<Element>) {
@@ -177,6 +205,10 @@ export function SvgMap({
         viewBox={view.box}
         className="map-drag-layer absolute inset-0 h-full w-full overflow-hidden bg-[#4f7f9d]"
         data-testid="svg-map"
+        data-click-origin={clickOriginId ?? undefined}
+        data-front-ids={frontEmphasis?.frontIds.join(",") || undefined}
+        data-threat-ids={frontEmphasis?.threatIds.join(",") || undefined}
+        data-next-objective={frontEmphasis?.objectiveId ?? undefined}
         data-arrow-drag={arrowDrag ?? undefined}
         data-drag-block={blockedReason && hoverTargetId ? hoverTargetId : undefined}
         data-drag-reason={blockedReason ?? undefined}
@@ -271,6 +303,21 @@ export function SvgMap({
           fillOpacity = 0.72
         }
         const blocking = Boolean(blockedReason && hoverTargetId === province.id)
+        if (!blocking && role === "none" && !selected) {
+          if (frontEmphasis?.threatIds.includes(province.id)) {
+            stroke = "#b86b14"
+            strokeWidth = view.label * 0.18
+          } else if (frontEmphasis?.objectiveId === province.id) {
+            stroke = "#8a6d2f"
+            strokeWidth = view.label * 0.16
+          } else if (frontEmphasis?.frontIds.includes(province.id)) {
+            strokeWidth = view.label * 0.14
+          }
+        }
+        if (!blocking && clickOriginId === province.id) {
+          stroke = "#6a4b16"
+          strokeWidth = view.label * 0.24
+        }
         if (blocking) {
           stroke = "#8a3a32"
           strokeWidth = view.label * 0.24
