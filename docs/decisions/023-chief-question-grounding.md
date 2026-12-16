@@ -13,7 +13,9 @@ In the 13-tester playtest swarm every tester reported the same canned Chief repl
 2. **Question-first rules routing** (`rulesQuestionReply` in `lib/gm/campaign-coach.ts`): the offline/rules coach answers safety-of-named-province, supply, specific-queued-attack, what-changed, and objective questions from the same engine numbers before any generic fallback, with explicit stances (`warn` for an empty threatened province, `confirm` for a garrisoned safe one). The strongest-contact line now fires only for best/strongest/what-should-I-do questions. The LLM prompt adds a `LATEST_QUESTION` section and harness rules against reusing the stock line.
 3. **Stance always present** (`components/advisor-panel.tsx`): stance is validated against `probe|warn|confirm|brief`, persisted in session history, and defaults to `brief` — restored or legacy replies always render `data-coach-stance`.
 
-Sprint 1 guarantees are unchanged: no orders filed or prescribed, no invented odds (threat ratios come only from `engagementOdds` previews), hedge scrub, timeout + Retry, selected-province facts, and the `probe|warn|confirm|brief` harness JSON.
+**Follow-ups on the draft (Tester A/B):** safety is threat-based, not empty-vs-garrisoned — a 10-strength Kraków next to a 126-strength neighbor whose preview wins is `warn`, never `confirm`. Odds/attack questions with nothing queued quote the `Candidate attack preview` GAME_FACTS line (`bestCandidateAttack`: same marching-column selection as DISPATCH contacts, one engine figure). Nonsense input gets a short grounded redirect (queue, home strength, next object) instead of any contact line.
+
+Sprint 1 guarantees are unchanged: no orders filed or prescribed, no invented odds (threat/candidate ratios come only from `engagementOdds` previews), hedge scrub, timeout + Retry, selected-province facts, and the `probe|warn|confirm|brief` harness JSON.
 
 ## Consequences
 

@@ -118,6 +118,28 @@ export function renderAdvisorGameFacts(
   const oddsLine = renderQueuedUiOddsLine(map, queued, selectedProvinceId)
   if (oddsLine) lines.push(oddsLine)
 
+  // Odds questions with nothing queued still get one grounded engine figure:
+  // the obvious candidate attack's preview (never an invented ratio).
+  if (
+    context.latestUserMessage &&
+    /odds|chance|can i attack|should i attack|attack|take|strike|march on/i.test(
+      context.latestUserMessage,
+    )
+  ) {
+    const enemyMentioned = mentionedIds.find((id) => findProvince(map, id)?.controller !== "central")
+    const centralMentioned = mentionedIds.find((id) => findProvince(map, id)?.controller === "central")
+    const candidate = enemyMentioned
+      ? bestCandidateAttack(map, { targetId: enemyMentioned })
+      : centralMentioned
+        ? bestCandidateAttack(map, { fromId: centralMentioned })
+        : bestCandidateAttack(map)
+    if (candidate) {
+      lines.push(
+        `Candidate attack preview (engine preview${queued.some((order) => order.type === "attack") ? " alongside your queued arrows" : ", nothing queued on it"}): ${provinceLabel(candidate.fromId)}→${provinceLabel(candidate.targetId)} — ${formatUiOddsForAdvisor(candidate.preview)}.`,
+      )
+    }
+  }
+
   const unguarded = unguardedCentralLine(map)
   if (unguarded) lines.push(unguarded)
 
@@ -193,6 +215,45 @@ export function strongestFoeNeighbor(map: GameState, province: Province): FoeNei
     if (!unitIds.length) continue
     const preview = engagementOdds(map, neighbor.id, province.id, unitIds)
     if (!best || strength > best.strength) best = { province: neighbor, strength, preview }
+  }
+  return best
+}
+
+export type CandidateAttack = {
+  fromId: string
+  targetId: string
+  preview: NonNullable<ReturnType<typeof engagementOdds>>
+}
+
+/**
+ * Strongest unqueued candidate attack by engine preview (same marching-column
+ * selection as DISPATCH contacts): an undefended target first, then the
+ * highest finite ratio. Optionally pinned to an origin or a target province.
+ */
+export function bestCandidateAttack(
+  map: GameState,
+  options: { fromId?: string; targetId?: string } = {},
+): CandidateAttack | null {
+  let best: CandidateAttack | null = null
+  let bestRank = -Infinity
+  for (const origin of map.provinces) {
+    if (origin.controller !== "central" || origin.supply < 30) continue
+    if (options.fromId && origin.id !== options.fromId) continue
+    const unitIds = marchingColumnIds(origin, "central")
+    if (!unitIds.length) continue
+    for (const neighborId of origin.neighbors) {
+      if (options.targetId && neighborId !== options.targetId) continue
+      const target = findProvince(map, neighborId)
+      if (!target || target.controller === "central") continue
+      const preview = engagementOdds(map, origin.id, target.id, unitIds)
+      if (!preview) continue
+      const rank = preview.empty ? Number.POSITIVE_INFINITY : preview.ratio
+      if (!Number.isFinite(rank) && !preview.empty) continue
+      if (rank > bestRank) {
+        bestRank = rank
+        best = { fromId: origin.id, targetId: target.id, preview }
+      }
+    }
   }
   return best
 }

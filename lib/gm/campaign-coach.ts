@@ -2,6 +2,7 @@ import { CATALOG_BY_ID } from "@/lib/data/catalog"
 import { scenarioSpec } from "@/lib/data/objectives"
 import { formatDate } from "@/lib/format"
 import {
+  bestCandidateAttack,
   collectMentionedProvinceIds,
   factionStrength,
   mentionedProvinceIdsForQuestion,
@@ -1629,6 +1630,31 @@ function rulesExplainSelectedProvince(
   }
 }
 
+const KNOWN_QUESTION_WORDS = new Set([
+  "what", "when", "where", "why", "how", "who", "which", "can", "could", "should", "would",
+  "does", "did", "any", "anything", "else", "more", "news", "status", "situation", "update",
+  "safe", "empty", "hold", "holds", "held", "attack", "odds", "chance", "supply", "starve",
+  "starved", "plan", "plans", "queue", "queued", "order", "orders", "move", "march",
+  "fortify", "dig", "recruit", "province", "provinces", "battle", "last", "chronicle",
+  "review", "result", "lost", "win", "won", "loss", "losses", "objective", "objectives",
+  "victory", "points", "score", "winning", "turn", "fortnight", "campaign", "end", "next",
+  "change", "changed", "happened", "since", "mean", "explain", "tell", "about", "strongest",
+  "best", "weakest", "strong", "there", "here", "home", "city", "garrison", "defend",
+  "leave", "unguarded", "take", "capture", "reach", "reachable", "border", "neighbor",
+  "neighbors", "neighbour", "neighbours", "enemy", "russian", "russia", "central", "rail",
+  "rails", "treasury", "manpower", "industry", "strength", "morale", "depot", "encircle",
+  "surround", "retreat", "reinforce", "help", "advice", "advise", "think", "make", "look",
+  "sound", "work", "good", "ready", "you", "your", "survive", "invade", "invaded",
+])
+
+/** True when the latest message has no recognizable map/game vocabulary at all. */
+function isUnreadableQuestion(text: string, mentionedIds: string[]): boolean {
+  if (!text.trim() || mentionedIds.length) return false
+  const words = text.toLowerCase().match(/[\p{L}]{3,}/gu) ?? []
+  if (!words.length) return true
+  return !words.some((word) => KNOWN_QUESTION_WORDS.has(word))
+}
+
 /**
  * Question-first routing for the offline/rules coach: answer the player's actual
  * question (safety of a named/empty province, supply, a specific queued attack,
@@ -1681,6 +1707,24 @@ function rulesQuestionReply(
           : ""
       return {
         reply: `No — not on the current board. ${name} is empty of Central formations${foeBit}${previewBit}${queuedOut ? ", and your queue already marches out of it" : ""}. What were you counting on to cover ${name}?`,
+        followUp: null,
+        highlights: [{ provinceId: target.id }],
+        stance: "warn",
+      }
+    }
+    // Safety is threat based, not just empty-vs-garrisoned: a thin garrison
+    // facing a marchable enemy neighbor whose engine preview wins is not safe.
+    const foePreview = foe?.preview ?? null
+    const foeThreatens =
+      !!foe &&
+      !!foePreview &&
+      (foePreview.empty || (Number.isFinite(foePreview.ratio) && foePreview.ratio >= 1))
+    if (foe && foeThreatens && foePreview) {
+      const previewBit = foePreview.empty
+        ? "a march from there would meet an undefended province"
+        : `its attack preview reads ${formatUiOddsForAdvisor(foePreview)} for Russia against that garrison`
+      return {
+        reply: `Not on these figures. ${name} holds only ${central} Central strength at supply ${target.supply}, and ${provinceLabel(foe.province.id)} next door fields ${foe.strength} at supply ${foe.province.supply} — ${previewBit}. What is covering ${name} if they march?`,
         followUp: null,
         highlights: [{ provinceId: target.id }],
         stance: "warn",
@@ -1773,6 +1817,33 @@ function rulesQuestionReply(
     }
   }
 
+  // Odds/attack questions with nothing queued on that attack: quote the one
+  // obvious candidate's engine preview (at most one figure, never invented).
+  if (!queuedAttacks.length && /odds|chance|can i attack|should i attack|attack|take|strike|march on/.test(lower)) {
+    const enemyMentioned = mentioned.find((id) => findProvince(map, id)?.controller !== "central")
+    const centralMentioned = mentioned.find((id) => findProvince(map, id)?.controller === "central")
+    const candidate = enemyMentioned
+      ? bestCandidateAttack(map, { targetId: enemyMentioned })
+      : centralMentioned
+        ? bestCandidateAttack(map, { fromId: centralMentioned })
+        : bestCandidateAttack(map)
+    if (candidate) {
+      const fromName = provinceLabel(candidate.fromId)
+      const targetName = provinceLabel(candidate.targetId)
+      const preview = candidate.preview
+      const oddsBit =
+        preview.empty || !Number.isFinite(preview.ratio)
+          ? "undefended if the Russians don't reinforce"
+          : `about ${trimRatio(String(preview.ratio))}:1 if the Russians don't reinforce`
+      return {
+        reply: `Nothing is queued there yet. From ${fromName} into ${targetName} the engine previews ${oddsBit} against the garrison as it stands. What do you need ${targetName} for this fortnight?`,
+        followUp: null,
+        highlights: [{ provinceId: candidate.targetId }],
+        stance: "probe",
+      }
+    }
+  }
+
   if (/objective|victory points|\bvp\b|winning|win this|score/.test(lower) && !target) {
     const nextBit = situation.next
       ? ` Next object is ${situation.next.name} by ${situation.next.date}${situation.next.overdue ? " — that date has passed" : ""}.`
@@ -1814,6 +1885,25 @@ function rulesQuestionReply(
       reply: `${name} is ${target.controller}-held at supply ${target.supply} with ${fortLevelPhrase(target.fort)}; ${central} Central strength${enemy ? `, ${enemy} Russian strength` : ""}.${foeBit} Queued touching ${name}: ${touching.length ? touching.join("; ") : "none"}.${legalBit} What are you weighing at ${name}?`,
       followUp: null,
       highlights: [{ provinceId: target.id }],
+      stance: "brief",
+    }
+  }
+
+  if (isUnreadableQuestion(latest, mentioned)) {
+    const homeId =
+      scenarioSpec(map.scenario).objectives.find((objective) => objective.side === "home")?.id ?? null
+    const home = homeId ? findProvince(map, homeId) : null
+    const homeBit = home
+      ? `${provinceLabel(home.id)} holds ${factionStrength(home, "central")} Central strength at supply ${home.supply}`
+      : "no home province stands on the map"
+    const nextBit = situation.next
+      ? `the next object is ${situation.next.name} by ${situation.next.date}`
+      : "no eastern object remains"
+    const queueBit = queued.length ? `${queued.length} order(s) queued` : "nothing queued"
+    return {
+      reply: `I can't read that as a map question. On the board: ${queueBit}, ${homeBit}, and ${nextBit}. Ask about a province, your queued arrows, or the last battle.`,
+      followUp: null,
+      highlights: homeId ? [{ provinceId: homeId }] : [{ uiId: "tab-orders" }],
       stance: "brief",
     }
   }
