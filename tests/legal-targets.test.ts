@@ -36,20 +36,23 @@ describe("legalTargets", () => {
     expect(nonAdjacentArrowHint("Kraków", "Warsaw")).toMatch(/do not share a border/)
   })
 
-  it("blocks every neighbor when supply is under 30", () => {
+  it("blocks attacks below supply 30 but opens fall-back moves to better-supplied provinces", () => {
     const game = freshGame()
     const province = game.state.provinces.find((item) => item.id === "krakow")!
     province.supply = 20
     const targets = legalTargets(game.state, "krakow", [])
-    expect(targets.canOrder).toBe(false)
-    expect(targets.move).toEqual([])
+    // ADR 023: frozen stacks are not stuck — a move to a friendly province with
+    // higher supply is a legal fall-back (attrition applies at resolution).
     expect(targets.attack).toEqual([])
+    expect(targets.move).toContain("katowice")
+    expect(targets.move).toContain("stanislawow")
+    expect(targets.canOrder).toBe(true)
     expect(targets.reach.move.length).toBeGreaterThan(0)
-    expect(targets.blocked.length).toBeGreaterThan(0)
-    expect(targets.blocked[0]?.reason).toBe("Supply 20 < 30")
-    expect(mapProvinceHoverNote(targets, "krakow")).toBe("Supply 20 < 30")
-    expect(mapProvinceHoverNote(targets, "kielce")).toBeNull()
-    expect(mapProvinceHoverNote(targets, "katowice")).toBeNull()
+    const kielceBlock = targets.blocked.find((item) => item.id === "kielce")
+    expect(kielceBlock?.reason).toBe("Supply 20 < 30 · crowded")
+    // The refusal rides on the blocked attack target, not on the origin card.
+    expect(mapProvinceHoverNote(targets, "kielce")).toBe("Supply 20 < 30 · crowded")
+    expect(mapProvinceHoverNote(targets, "katowice")).toMatch(/Kraków supply is 20/)
   })
 
   it("shows an origin supply card only on that province", () => {
@@ -59,18 +62,28 @@ describe("legalTargets", () => {
       province.supply = 27
       const targets = legalTargets(game.state, province.id, [])
       const self = mapProvinceHoverNote(targets, province.id) ?? ""
-      if (self.startsWith("Supply ")) expect(self).toBe(`Supply ${province.supply} < 30`)
-      else expect(self).toContain(province.name)
+      if (self.startsWith("Supply ")) {
+        expect(self).toMatch(new RegExp(`^Supply ${province.supply} < 30 · (crowded|cut off)$`))
+      }
       for (const neighborId of province.neighbors) {
         const note = mapProvinceHoverNote(targets, neighborId) ?? ""
-        expect(note).not.toContain(province.name)
-        expect(note).not.toMatch(/Supply \d+ < 30/)
+        // A blocked attack neighbour may carry the supply refusal (ADR 023);
+        // an open fall-back neighbour may carry order warnings about the
+        // origin, but never the below-30 refusal itself.
+        if (targets.move.includes(neighborId)) {
+          expect(note).not.toMatch(/Supply \d+ < 30/)
+        } else if (note.startsWith("Supply ")) {
+          expect(note).not.toContain(province.name)
+        }
       }
     }
+    // The loop set every Central Powers province to 27; restore Stanislav's
+    // opening supply so it is a genuine better-supplied fall-back neighbour.
+    game.state.provinces.find((item) => item.id === "stanislawow")!.supply = 89
     const ruthenia = legalTargets(game.state, "podkarpatska_rus", [])
-    expect(mapProvinceHoverNote(ruthenia, "stanislawow")).toBeNull()
-    expect(mapProvinceHoverNote(ruthenia, "bucovina")).toBeNull()
-    expect(mapProvinceHoverNote(ruthenia, "podkarpatska_rus")).toBe("Supply 27 < 30")
+    // Stanislav stays open as a fall-back; the refusal belongs to the attack side.
+    expect(ruthenia.move).toContain("stanislawow")
+    expect(mapProvinceHoverNote(ruthenia, "stanislawow")).not.toMatch(/Supply \d+ < 30/)
   })
 
   it("shows reach from Russian-held provinces without order permission", () => {

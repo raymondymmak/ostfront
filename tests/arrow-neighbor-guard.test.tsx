@@ -270,7 +270,7 @@ describe("arrow neighbor UI guard", () => {
     })
     expect(svg.getAttribute("data-arrow-drag")).toBe("invalid")
     expect(svg.getAttribute("data-drag-block")).toBe("kielce")
-    expect(svg.getAttribute("data-drag-reason")).toBe("Supply 22 < 30")
+    expect(svg.getAttribute("data-drag-reason")).toBe("Supply 22 < 30 · crowded")
     expect(host.querySelector('[data-testid="svg-arrow-preview"]')).toBeNull()
     const blocked = host.querySelector('[data-province-id="kielce"]') as SVGPathElement
     expect(blocked.getAttribute("stroke")).toBe("#8a3a32")

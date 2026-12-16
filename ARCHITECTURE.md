@@ -239,6 +239,7 @@ Numbers below are from source, not paraphrase.
 - Terrain defense: plains 1, forest 1.2, urban 1.18, marsh 1.35, mountain 1.48.
 - Fort: +14% defense per level (`defenderPower`).
 - Die band 0.82–1.17 (`resolveCombat`).
+- Concentration discount (ADR 023): in `assaultAttackPower` (`lib/engine/assault.ts`) each prong's power is scaled by `concentrationFactor` (`lib/engine/supply.ts`) — attacking strength above the launch province's supply capacity counts at 30%. Multi-origin prongs each draw on their own origin capacity, so a pincer is undiscounted; the starved-convergence path keeps its worst-prong + target-choke penalty instead. Live assaults march at `assaultSupplyFromProvince` (depot floor scaled by capacity ÷ garrison once over capacity); `attackerSupplyFromProvince` is unchanged for Stavka/advisor reads. Meeting engagements (`sidePower`) are not discounted.
 
 ### Fortify (`lib/engine/economy.ts`, `lib/engine/turn.ts`)
 
@@ -250,6 +251,8 @@ Numbers below are from source, not paraphrase.
 - Converging flank bonus needs attack supply ≥ **60** (`CONVERGING_FLANK_MIN_SUPPLY`).
 - Capacity by terrain (e.g. urban 62, plains 44) plus depot +34, +6 per rail edge.
 - Depot attacks floor at **72%** of network supply (`DEPOT_ATTACK_SUPPLY_FLOOR`).
+- Diagnosis (`diagnoseSupply` / `describeSupplyProblem`): below 30 is **crowded** (network ≥ 30, garrison over capacity) or **cut-off** (network < 30). Refusals, hover tags (`Supply 22 < 30 · crowded`), and chronicle logistics name the cause.
+- Fall-back (ADR 023): from supply < 30 a move to a friendly neighbour with higher supply is legal and pays 12% attrition + −4 morale (`fallbackAttritionLoss`); attacks still need 30. Implemented in `validateMove` (`simultaneous.ts`, attrition as hits before materialisation) and mirrored in `applyMove` (`turn.ts`). Stragglers are collected into `fallbackExhausted` and skipped by that fortnight's refit heal and morale recovery (`reinforceFaction`), so the cost persists to turn end and matches the chronicle line.
 
 ### Economy highlights (`lib/engine/economy.ts`)
 
@@ -273,6 +276,8 @@ Gorlice scenario (`SCENARIOS.gorlice`):
 | Kraków (home) | 2 | must stay Central Powers |
 
 Grade thresholds (eastern VP captured, Kraków not Russian): Decisive ≥ **7**, Victory ≥ **4**, Marginal ≥ **2**; Brilliant needs all eastern objectives on par turns and no `homeLost`. Kraków Russian at end → defeat paths in `decideFortnight`.
+- Score bands (ADR 023, `scoreBreakdown`): defeat −400…−101, draw −100…199, marginal 200…399, victory 400…599, decisive 600…899, brilliant 900…1300; within-band = grade base + 10·VP + 15·spare fortnights − min(90, CP lost ÷ 5), clamped to band. `describeScore` prints the arithmetic in the campaign-end logistics line.
+- Home warnings (`homeCityWarnings`): fallen home city (`lost`) and thinly held (<36 strength, `threatened`) — HUD `[data-testid=home-warning]`, chronicle `HOME CITY LOST/AT RISK` lines from `resolveTurn`, and Kraków-specific emptying/thin-garrison order notes.
 
 ---
 
@@ -326,6 +331,7 @@ Engine is **ground truth** for adjudication. AI proposes; `resolveTurn` decides.
 3. **`lib/storage.ts` is not dead code** — `game-app.tsx` still mirrors saves locally; server campaigns are authoritative for adjudication.
 4. **Turn guard rate limit** is per serverless instance, not global.
 5. **In-memory dev store** serializes commits per `gameId` via `runCampaignSerialized`; Redis relies on Lua for parallel safety.
+6. **Treasury has no late-game sink** (ADR 023): recruiting/fortify/refit caps leave IP unspendable by the last fortnights. A stockpile-supplies order is the designed follow-up, deferred until its UI/advisor touchpoints (threads 1/4 files) are free.
 
 ---
 

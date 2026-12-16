@@ -105,15 +105,137 @@ function nextDeadline(
   }
 }
 
+/**
+ * Monotonic score bands (ADR 023): every grade occupies a fixed, non-overlapping
+ * band, so a defeat can never outscore a draw and a draw never outscores a
+ * marginal result. Within a band the score still moves with victory points
+ * held, how early the campaign closed, and Central Powers strength lost.
+ */
+export const GRADE_SCORE_BANDS: Record<
+  CampaignGrade,
+  { base: number; min: number; max: number }
+> = {
+  defeat: { base: -250, min: -400, max: -101 },
+  draw: { base: 0, min: -100, max: 199 },
+  marginal: { base: 250, min: 200, max: 399 },
+  victory: { base: 450, min: 400, max: 599 },
+  decisive: { base: 700, min: 600, max: 899 },
+  brilliant: { base: 1000, min: 900, max: 1300 },
+}
+
+export const SCORE_PER_VP = 10
+export const SCORE_PER_SPARE_FORTNIGHT = 15
+export const SCORE_CASUALTY_PENALTY_CAP = 90
+
+export type ScoreBreakdown = {
+  grade: CampaignGrade
+  gradeBase: number
+  victoryPointBonus: number
+  speedBonus: number
+  casualtyPenalty: number
+  /** Raw base+bonuses−penalty before band clamping. */
+  raw: number
+  score: number
+  clamped: boolean
+}
+
+export function scoreBreakdown(
+  state: GameState,
+  grade: CampaignGrade,
+  captured: number,
+): ScoreBreakdown {
+  const spec = scenarioSpec(state.scenario)
+  const spare = Math.max(0, spec.length - 1 - state.turn)
+  const band = GRADE_SCORE_BANDS[grade]
+  const victoryPointBonus = captured * SCORE_PER_VP
+  const speedBonus = spare * SCORE_PER_SPARE_FORTNIGHT
+  const casualtyPenalty = Math.min(
+    SCORE_CASUALTY_PENALTY_CAP,
+    Math.round(state.cpStrengthLost / 5),
+  )
+  const raw = band.base + victoryPointBonus + speedBonus - casualtyPenalty
+  const score = Math.max(band.min, Math.min(band.max, raw))
+  return {
+    grade,
+    gradeBase: band.base,
+    victoryPointBonus,
+    speedBonus,
+    casualtyPenalty,
+    raw,
+    score,
+    clamped: score !== raw,
+  }
+}
+
 export function scoreResult(
   state: GameState,
   grade: CampaignGrade,
   captured: number,
 ): number {
+  return scoreBreakdown(state, grade, captured).score
+}
+
+/** One-line arithmetic shown in the chronicle campaign-end line. */
+export function describeScore(
+  state: GameState,
+  grade: CampaignGrade,
+  captured: number,
+): string {
+  const parts = scoreBreakdown(state, grade, captured)
+  const band = GRADE_SCORE_BANDS[grade]
+  const clampNote = parts.clamped ? ` (held inside the ${grade} band ${band.min}…${band.max})` : ""
+  return (
+    `Score ${parts.score} (${gradeLabel(grade)} base ${parts.gradeBase}, ` +
+    `+${parts.victoryPointBonus} victory points, +${parts.speedBonus} for closing early, ` +
+    `−${parts.casualtyPenalty} for strength lost${clampNote}).`
+  )
+}
+
+export type HomeCityWarning = {
+  provinceId: string
+  name: string
+  level: "lost" | "threatened"
+  message: string
+}
+
+/**
+ * Home-city warnings (ADR 023): a fallen home city is reported the moment it
+ * matters — not only on the end screen — and a thinly held one is flagged
+ * before Russia can take it.
+ */
+export function homeCityWarnings(state: GameState): HomeCityWarning[] {
   const spec = scenarioSpec(state.scenario)
-  const spare = Math.max(0, spec.length - 1 - state.turn)
-  const base = captured * 100 + spare * 50 - Math.round(state.cpStrengthLost / 10)
-  return base + (grade === "brilliant" ? 400 : 0)
+  const warnings: HomeCityWarning[] = []
+  for (const objective of homeObjectives(spec)) {
+    const province = provinceOf(state, objective.id)
+    if (!province) continue
+    if (province.controller === "russia") {
+      warnings.push({
+        provinceId: objective.id,
+        name: province.name,
+        level: "lost",
+        message:
+          `${province.name} has fallen to Russia. Retake it before the campaign closes ` +
+          `(${scenarioDate(spec.id, spec.length - 1)}) or the campaign ends in defeat; ` +
+          `a Brilliant is no longer possible.`,
+      })
+      continue
+    }
+    const held = province.units
+      .filter((unit) => unit.faction === province.controller)
+      .reduce((sum, unit) => sum + unit.strength, 0)
+    if (province.controller === "central" && held < 36) {
+      warnings.push({
+        provinceId: objective.id,
+        name: province.name,
+        level: "threatened",
+        message:
+          `${province.name} is thinly held (${held} strength). If Russia takes and holds ` +
+          `your home city at the close, the campaign is a defeat — leave a garrison there.`,
+      })
+    }
+  }
+  return warnings
 }
 
 /**

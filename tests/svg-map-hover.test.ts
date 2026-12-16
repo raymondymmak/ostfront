@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { freshGame } from "@/lib/storage"
 import { legalTargetHoverNote, legalTargets, mapProvinceHoverNote } from "@/lib/ui/legal-targets"
-import { cursorHoverText, cursorTipPosition, provinceHoverBase, provinceHoverNote } from "@/lib/ui/map-hover"
+import { cursorHoverText, cursorTipPosition, provinceHoverNote } from "@/lib/ui/map-hover"
 
 function mapTargetHoverNote(targets: ReturnType<typeof legalTargets>) {
   return (id: string, base: string) => {
@@ -20,18 +20,18 @@ describe("svg map province hover", () => {
     const targets = legalTargets(game.state, "krakow", [])
     const hoverNote = mapTargetHoverNote(targets)
 
+    // ADR 023: attacks from a below-30 province are blocked and carry the
+    // diagnosed refusal on the enemy target; fall-back moves stay open, so the
+    // origin no longer shows a blanket supply card.
     const neighborTip = provinceHoverNote(kielce, hoverNote)
-    expect(neighborTip).toBe(provinceHoverBase(kielce))
-    expect(neighborTip).not.toMatch(/supply 30/)
-    expect(cursorHoverText(kielce, hoverNote)).toBeNull()
+    expect(neighborTip).toContain("Supply 20 < 30 · crowded")
+    expect(cursorHoverText(kielce, hoverNote)).toBe("Supply 20 < 30 · crowded")
 
     const selfTip = provinceHoverNote(krakow, hoverNote)
-    expect(selfTip).toContain("Supply 20 < 30")
     expect(selfTip).toContain("Kraków")
-    const selfCursor = cursorHoverText(krakow, hoverNote)
-    expect(selfCursor).toBe("Supply 20 < 30")
-    expect(selfCursor).not.toContain("Total unit strength")
-    expect(legalTargetHoverNote(targets, "kielce")).toBe("Supply 20 < 30")
+    expect(legalTargetHoverNote(targets, "kielce")).toBe("Supply 20 < 30 · crowded")
+    expect(targets.move).toContain("katowice")
+    expect(targets.attack).toEqual([])
   })
 
   it("keeps a no-formation refusal on the origin, not on a neighbor", () => {
