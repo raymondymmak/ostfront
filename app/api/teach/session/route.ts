@@ -17,13 +17,14 @@ export async function GET(request: Request) {
     lessonId: url.searchParams.get("lessonId") ?? "converging-lublin",
     variant: url.searchParams.get("variant") ?? "guided",
     priorAttemptId: url.searchParams.get("priorAttemptId") ?? undefined,
+    difficulty: url.searchParams.get("difficulty") ?? undefined,
   })
   if (!parsed.success) {
     return Response.json({ error: "Invalid teaching session query." }, { status: 400 })
   }
 
-  const { lessonId, variant, priorAttemptId } = parsed.data
-  const state = authoritativeLessonState(lessonId, variant)
+  const { lessonId, variant, priorAttemptId, difficulty } = parsed.data
+  const state = authoritativeLessonState(lessonId, variant, difficulty)
   const meta = lessonMeta(lessonId, variant)
   const prompt = coachPrompt(meta)
   const hints = coachHints(meta, state, variant)

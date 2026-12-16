@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import * as maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
 import { ArmyChips } from "@/components/army-chips"
@@ -46,6 +46,8 @@ import { installWarMapLayers } from "@/lib/map/war-map-layers"
 import { cursorTipPosition, hoverBeyondBase } from "@/lib/ui/map-hover"
 import { marchPreviewLine, previewMarch } from "@/lib/ui/legal-targets"
 import { railFeatureCollection, type RailEnd } from "@/lib/map/rail-lines"
+import { clickProvince } from "@/lib/ui/click-order"
+import type { FrontEmphasis } from "@/lib/ui/front-emphasis"
 import type { ChipDrop } from "@/lib/ui/drag-order"
 import type { QueuedOrder } from "@/lib/orders"
 import type { GameState, Province } from "@/lib/types"
@@ -79,6 +81,8 @@ type WarMapProps = MapInput & {
   coachHighlightIds?: string[]
   /** Provinces flagged for thin-exit encirclement risk (engine heuristic). */
   encirclementRiskIds?: string[]
+  /** Live contact line + threatened Central provinces + next objective (UI only). */
+  frontEmphasis?: FrontEmphasis
   /** Persistent lesson focus (target + source provinces) for /teach. */
   lessonFocus?: LessonFocus
   targetIds?: { move: string[]; attack: string[]; canOrder: boolean }
@@ -104,6 +108,7 @@ export function WarMap({
   flashIds,
   coachHighlightIds = [],
   encirclementRiskIds = [],
+  frontEmphasis,
   lessonFocus,
   targetIds,
   targetHoverNote,
@@ -123,6 +128,13 @@ export function WarMap({
   const [hoverTip, setHoverTip] = useState<{ text: string; x: number; y: number } | null>(null)
   /** While drawing an order arrow: engine-legal target vs a blocked province. */
   const [arrowDrag, setArrowDrag] = useState<"valid" | "invalid" | null>(null)
+  /** Click-to-order armed origin (click a province, then click its target). */
+  const [clickOriginId, setClickOriginId] = useState<string | null>(null)
+  const clickOriginRef = useRef<string | null>(null)
+  const setClickOrigin = useCallback((id: string | null) => {
+    clickOriginRef.current = id
+    setClickOriginId(id)
+  }, [])
   const [showRailsLocal, setShowRailsLocal] = useState(true)
   const showRails = showRailsProp ?? showRailsLocal
   const setShowRails = (next: boolean | ((value: boolean) => boolean)) => {
@@ -391,9 +403,28 @@ export function WarMap({
         if (!point) return
         const target = idAt(point)
         if (target && target !== origin) {
+          // Drag: queue from the drag origin and drop any armed click origin.
+          clickOriginRef.current = null
+          setClickOrigin(null)
           // addArrow runs the same engine check and refuses the queue when illegal.
           propsRef.current.onDraw(origin, target, commitAll)
-        } else if (target) propsRef.current.onSelect(target)
+        } else if (target) {
+          // Click (no drag travel): first click arms the origin, second queues.
+          const result = clickProvince({ pendingId: clickOriginRef.current }, target)
+          if (result.action === "order") {
+            clickOriginRef.current = null
+            setClickOrigin(null)
+            propsRef.current.onDraw(result.from, result.to)
+          } else if (result.action === "select") {
+            clickOriginRef.current = target
+            setClickOrigin(target)
+            propsRef.current.onSelect(target)
+          } else {
+            clickOriginRef.current = null
+            setClickOrigin(null)
+            propsRef.current.onSelect(target)
+          }
+        }
       }
       map.on("mouseup", (event: maplibregl.MapMouseEvent) =>
         finish(event.point, event.originalEvent.shiftKey),
@@ -479,7 +510,7 @@ export function WarMap({
       map.remove()
       mapRef.current = null
     }
-  }, [])
+  }, [setClickOrigin])
 
   useEffect(() => {
     if (!failed || !mapRef.current) return
@@ -570,6 +601,26 @@ export function WarMap({
     }
   }, [encirclementRiskIds, provinces])
 
+  // Leaving order mode disarms the click origin (derived, no effect needed).
+  const shownClickOriginId = orderMode ? clickOriginId : null
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !loadedRef.current) return
+    const front = new Set(frontEmphasis?.frontIds ?? [])
+    const threat = new Set(frontEmphasis?.threatIds ?? [])
+    for (const province of provinces) {
+      map.setFeatureState(
+        { source: "provinces", id: province.id },
+        {
+          front: front.has(province.id),
+          threatened: threat.has(province.id),
+          nextObjective: frontEmphasis?.objectiveId === province.id,
+        },
+      )
+    }
+  }, [frontEmphasis, provinces])
+
   useEffect(() => {
     const map = mapRef.current
     if (!map || !mapReady || !loadedRef.current) return
@@ -590,6 +641,10 @@ export function WarMap({
       data-testid="war-map"
       data-coach-highlights={coachHighlightIds.join(",") || undefined}
       data-encirclement-risk={encirclementRiskIds.join(",")}
+      data-front-ids={frontEmphasis?.frontIds.join(",") || undefined}
+      data-threat-ids={frontEmphasis?.threatIds.join(",") || undefined}
+      data-next-objective={frontEmphasis?.objectiveId ?? undefined}
+      data-click-origin={shownClickOriginId ?? undefined}
       data-lesson-highlights={lessonFocusAttribute(lessonFocus)}
       data-lesson-focus={lessonFocusActive(lessonFocus) ? "true" : undefined}
       data-map-targets={
@@ -611,6 +666,7 @@ export function WarMap({
           showRails={showRails}
           targetIds={targetIds}
           targetHoverNote={targetHoverNote}
+          frontEmphasis={frontEmphasis}
           onSelect={onSelect}
           onDraw={onDraw}
         />
@@ -648,8 +704,14 @@ export function WarMap({
       )}
 
       {orderMode && (
-        <div className="pointer-events-none absolute top-2 left-2 z-20 max-w-[calc(100%-8.5rem)] rounded-sm border border-leather/40 bg-paper/95 px-2.5 py-1.5 text-xs text-ink shadow-[0_6px_14px_rgba(36,28,20,0.18)]">
-          Drag from a province to a neighbor to order a move or an attack.
+        <div
+          className="pointer-events-none absolute top-2 left-2 z-20 max-w-[calc(100%-8.5rem)] rounded-sm border border-leather/40 bg-paper/95 px-2.5 py-1.5 text-xs text-ink shadow-[0_6px_14px_rgba(36,28,20,0.18)]"
+          data-testid="order-mode-hint"
+          data-click-origin={shownClickOriginId ?? undefined}
+        >
+          {shownClickOriginId
+            ? `From ${provinces.find((p) => p.id === shownClickOriginId)?.name ?? shownClickOriginId} — click a highlighted neighbor to queue, or drag. Click it again to cancel.`
+            : "Drag from a province to a neighbor, or click a province then click its target, to order a move or an attack."}
         </div>
       )}
     </div>

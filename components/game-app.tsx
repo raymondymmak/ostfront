@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
-import { AdvisorPanel } from "@/components/advisor-panel"
+import { AdvisorPanel, clearAdvisorChatHistory } from "@/components/advisor-panel"
+import { frontEmphasis } from "@/lib/ui/front-emphasis"
 import { Hud } from "@/components/hud"
 import { OrderPanel } from "@/components/order-panel"
 import { ProvincePanel } from "@/components/province-panel"
@@ -32,7 +33,7 @@ import { CATALOG_BY_ID } from "@/lib/data/catalog"
 import { CampaignStart } from "@/components/campaign-start"
 import { EndgameModal } from "@/components/endgame-modal"
 import { NewsCardQueue } from "@/components/news-card"
-import { objectiveValue } from "@/lib/data/objectives"
+import { scoreObjectiveValue } from "@/lib/ui/objective-display"
 import { RECRUIT, spendable } from "@/lib/engine/economy"
 import type { PaintOverlayMode } from "@/lib/map/province-paint"
 import {
@@ -198,7 +199,7 @@ export function GameApp() {
         ...province,
         polygon: CATALOG_BY_ID[province.id]?.polygon ?? [],
         centroid: CATALOG_BY_ID[province.id]?.centroid ?? [0, 0],
-        vp: objectiveValue(game.state.scenario, province.id) || undefined,
+        vp: scoreObjectiveValue(game.state.scenario, province.id) || undefined,
       })),
     [game.state.provinces, game.state.scenario],
   )
@@ -222,6 +223,7 @@ export function GameApp() {
   }, [finished, selected, game.state, queue])
 
   const encirclementRiskIds = useMemo(() => centralEncirclementRiskIds(game.state), [game.state])
+  const front = useMemo(() => frontEmphasis(game.state), [game.state])
 
   const selectProvince = useCallback((id: string) => {
     setSelectedId((current) => toggleSelection(current, id))
@@ -443,6 +445,7 @@ export function GameApp() {
         )
       }
       clearGame()
+      clearAdvisorChatHistory()
       setGame({
         version: 2,
         gameId: payload.gameId,
@@ -560,12 +563,38 @@ export function GameApp() {
     return () => window.removeEventListener("keydown", onKey, { capture: true })
   }, [endTurn, newsQueue.length])
 
+  /** Shared teardown for Restart and Play Again: clear the save and Chief chat. */
+  function clearCampaignLocalState() {
+    clearGame()
+    clearAdvisorChatHistory()
+    setGame(freshGame())
+  }
+
+  function playAgain() {
+    clearCampaignLocalState()
+    dispatchShell({ type: "CLOSE_RESULT" })
+    dispatchShell({ type: "ENTER_SETUP" })
+    setQueue([])
+    setFlash([])
+    setError(null)
+    setHint(null)
+    setLogIndex(null)
+    setSelectedId(null)
+    setOrderMode(false)
+    setArmReset(false)
+    setSideTab("orders")
+    setChatEpoch((value) => value + 1)
+    setNewsQueue([])
+    setCoachHighlightIds([])
+    resetTableWindows()
+  }
+
   function reset() {
     if (!armReset) {
       setArmReset(true)
       return
     }
-    clearGame()
+    clearCampaignLocalState()
     dispatchShell({ type: "ENTER_SETUP" })
     setQueue([])
     setFlash([])
@@ -725,6 +754,7 @@ export function GameApp() {
             flashIds={flash}
             coachHighlightIds={coachHighlightIds}
             encirclementRiskIds={encirclementRiskIds}
+            frontEmphasis={front}
             orderMode={orderMode && !finished}
             showMapLegend={!desktopShell}
             showRails={showRails}
@@ -817,7 +847,7 @@ export function GameApp() {
                     onMove={onMove}
                     {...paperProps}
                   >
-                    <aside className="flex min-h-0 flex-col">{orderPanel}</aside>
+                    <aside className="flex h-full min-h-0 flex-col">{orderPanel}</aside>
                   </FloatingWindow>
                 )
               }
@@ -1053,10 +1083,7 @@ export function GameApp() {
         state={game.state}
         result={game.state.result}
         onBackToMap={() => dispatchShell({ type: "CLOSE_RESULT" })}
-        onPlayAgain={() => {
-          dispatchShell({ type: "CLOSE_RESULT" })
-          dispatchShell({ type: "ENTER_SETUP" })
-        }}
+        onPlayAgain={playAgain}
       />
     )}
     </>
