@@ -280,7 +280,7 @@ Grade thresholds (eastern VP captured, Kraków not Russian): Decisive ≥ **7**,
 
 ### Stavka (always runs)
 
-`playTurn` always calls `mockAiTurn` → `stavkaTurn` for Russian **proposals**. Difficulty sets attack thresholds (`STAVKA_THRESHOLD` in `lib/ai/stavka.ts`).
+`playTurn` always calls `mockAiTurn` → `stavkaTurn` for Russian **proposals**. Difficulty sets attack thresholds (`STAVKA_THRESHOLD` in `lib/ai/stavka.ts`, unchanged by ADR 023). Planning is seeded from the server campaign seed + turn (same seed replays identically; different seeds vary the opening style and jitter target scores, most on Easy). Depots/objectives keep a garrison, but a lone corps on a non-depot shoulder province (Kielce) may march/attack; a token-held (≤32 strength) or empty home city overrides the breach bar (`HOME_WHILE_BREACH`) at `TOKEN_HOME_THRESHOLD` and outranks other targets; lost eastern objectives use the retake bar (`RETAKE_DISCOUNT`/`RETAKE_FLOOR`, Hard 0.85) and reserves stage beside them (`counterattackStaging`); fortification only lands in the threat band 0.95 ≤ threat < `FORTIFY_CEILING` with an unordered garrison, since the fort applies next fortnight.
 
 ### LLM provider chain (`lib/gm/providers.ts`, `lib/gm/cascade.ts`)
 

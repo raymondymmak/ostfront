@@ -69,6 +69,10 @@ Harness JSON is `{ stance, reply, highlightProvinceId? }`; soft length is via `m
 
 An event the engine rejects stays on the turn record with status `rejected`. The chronicle shows it as **Rejected**. It is not removed before the turn is resolved.
 
+## Stavka opponent (Russian AI)
+
+Stavka varies by campaign seed (same seed replays the same orders): the first fortnight may dig, redeploy reserves, or probe, instead of one fixed script; X Corps on Kielce now marches to threatened Lublin or attacks when the odds clear the bar. Empty or token-held Kraków (≤32 strength) is punished on every difficulty even while you hold Russian soil, lost objectives are counterattacked (Hard retakes below even odds) with reserves staged beside them, and Stavka no longer digs provinces that are about to fall. Easy/Normal/Hard differ in attack caps, prongs, retake/token bars, and opening aggression — see `docs/RULES.md` § Stavka.
+
 ---
 
 # Ostfront feature map (QA & agents)

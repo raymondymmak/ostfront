@@ -609,7 +609,16 @@ describe("simultaneous orders", () => {
       expect.arrayContaining(["g-wol-inf", "g-pro-inf"]),
     )
     expect(moves.some((proposal) => proposal.type === "move" && proposal.unit === "g-pol-inf")).toBe(false)
-    expect(shown.proposals.some((proposal) => proposal.type === "attack")).toBe(false)
+    // Quiet shoulders may probe on the opening fortnight, but the threatened
+    // Lemberg front itself stands: no attack marches out of Lwow, and no
+    // Lwow formation is ordered away.
+    expect(shown.proposals.some((proposal) => proposal.type === "attack" && proposal.from === "lwow")).toBe(false)
+    expect(
+      shown.proposals.some(
+        (proposal) =>
+          proposal.type === "attack" && proposal.units.includes("g-pol-inf"),
+      ),
+    ).toBe(false)
     expect(shown.proposals).toContainEqual({ type: "fortify", province: "lwow" })
     expect(shown.proposals).toContainEqual({ type: "move", unit: "g-wol-inf", to: "lublin" })
   })
