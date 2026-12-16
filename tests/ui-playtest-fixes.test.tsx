@@ -206,6 +206,10 @@ describe("click-to-order", () => {
       action: "select",
       pendingId: "kielce",
     })
+    // Stale arm from before a reload (selection cleared/changed) is not armed.
+    expect(armedClickOrigin("kielce", [], null)).toBeNull()
+    expect(armedClickOrigin("kielce", [], "krakow")).toBeNull()
+    expect(armedClickOrigin("kielce", [], "kielce")).toBe("kielce")
   })
 
   it("both maps use the shared click flow and keep the drag queue path", () => {
