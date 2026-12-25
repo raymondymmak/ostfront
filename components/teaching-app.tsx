@@ -33,6 +33,7 @@ import type { PaintOverlayMode } from "@/lib/map/province-paint"
 import type { TeachFeedback } from "@/lib/teach/feedback"
 import type { CoachHint } from "@/lib/teach/coach"
 import type { LessonMeta, TeachLessonId, TeachVariant } from "@/lib/teach/lessons"
+import { frontEmphasis } from "@/lib/ui/front-emphasis"
 import { queuedToPlayerOrders, type QueuedOrder } from "@/lib/orders"
 import type { ChipDrop } from "@/lib/ui/drag-order"
 import { previewMarch } from "@/lib/ui/legal-targets"
@@ -54,7 +55,7 @@ import {
 } from "@/lib/ui/teach-windows"
 import { useDesktopShell } from "@/lib/ui/use-desktop-shell"
 import { restorePositionAboveTray } from "@/lib/ui/window-drag"
-import type { GameState, PlayerOrder, TurnRecord, UnitKind } from "@/lib/types"
+import type { Difficulty, GameState, PlayerOrder, TurnRecord, UnitKind } from "@/lib/types"
 
 type SessionPayload = {
   meta: LessonMeta
@@ -83,6 +84,7 @@ export function TeachingApp() {
   const [legendHeightCap, setLegendHeightCap] = useState(() => teachLegendHeightCap(820))
   const [lessonId, setLessonId] = useState<TeachLessonId>("converging-lublin")
   const [variant, setVariant] = useState<TeachVariant>("guided")
+  const [difficulty, setDifficulty] = useState<Difficulty>("easy")
   const [session, setSession] = useState<SessionPayload | null>(null)
   const [priorAttemptId, setPriorAttemptId] = useState<string | null>(null)
   const [beliefRecall, setBeliefRecall] = useState<{ summary: string; question: string } | null>(null)
@@ -111,7 +113,12 @@ export function TeachingApp() {
   const [followUp, setFollowUp] = useState<string | null>(null)
 
   const loadSession = useCallback(
-    async (nextLessonId: TeachLessonId, nextVariant: TeachVariant, nextPriorAttemptId?: string | null) => {
+    async (
+      nextLessonId: TeachLessonId,
+      nextVariant: TeachVariant,
+      nextPriorAttemptId?: string | null,
+      nextDifficulty: Difficulty = difficulty,
+    ) => {
       setBusy(true)
       setError(null)
       setFeedback(null)
@@ -128,7 +135,7 @@ export function TeachingApp() {
       try {
         const priorQuery = nextPriorAttemptId ? `&priorAttemptId=${nextPriorAttemptId}` : ""
         const response = await fetch(
-          `/api/teach/session?lessonId=${nextLessonId}&variant=${nextVariant}${priorQuery}`,
+          `/api/teach/session?lessonId=${nextLessonId}&variant=${nextVariant}&difficulty=${nextDifficulty}${priorQuery}`,
         )
         const payload = (await response.json()) as SessionPayload & { error?: string }
         if (!response.ok) throw new Error(payload.error ?? "Could not load teaching session.")
@@ -136,6 +143,7 @@ export function TeachingApp() {
         setState(payload.state)
         setLessonId(nextLessonId)
         setVariant(nextVariant)
+        setDifficulty(nextDifficulty)
         setPriorAttemptId(nextPriorAttemptId ?? null)
         setBeliefRecall(payload.beliefRecall ?? null)
         setSelectedId(null)
@@ -150,7 +158,7 @@ export function TeachingApp() {
         setBusy(false)
       }
     },
-    [],
+    [difficulty],
   )
 
   const provinces = useMemo<MapProvince[]>(() => {
@@ -369,6 +377,7 @@ export function TeachingApp() {
         body: JSON.stringify({
           lessonId,
           variant,
+          difficulty,
           orders,
           reasoning,
           prediction,
@@ -411,7 +420,7 @@ export function TeachingApp() {
     const response = await fetch("/api/teach/hint", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lessonId, variant, level: next }),
+      body: JSON.stringify({ lessonId, variant, difficulty, level: next }),
     })
     if (!response.ok) return
     const payload = (await response.json()) as { hint?: CoachHint }
@@ -439,6 +448,7 @@ export function TeachingApp() {
         body: JSON.stringify({
           lessonId,
           variant,
+          difficulty,
           orders,
           reasoning,
           prediction,
@@ -487,6 +497,35 @@ export function TeachingApp() {
             Converging attacks, then supply vs headcount. Plan on the map; beliefs stay server-side.
           </p>
           {error && <p className="text-sm text-destructive">{error}</p>}
+          <div>
+            <p className="text-xs tracking-wide text-muted-foreground uppercase">Difficulty</p>
+            <div
+              className="mt-1.5 flex w-full rounded-sm border border-leather/40 bg-paper-deep p-1"
+              data-testid="teach-difficulty"
+              role="group"
+              aria-label="Teaching difficulty"
+            >
+              {(["easy", "normal", "hard"] as const).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`teach-difficulty-${id}`}
+                  aria-pressed={difficulty === id}
+                  onClick={() => setDifficulty(id)}
+                  className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold transition-colors ${
+                    difficulty === id
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  }`}
+                >
+                  {id === "easy" ? "Easy" : id === "normal" ? "Normal" : "Hard"}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Scales the Russian defenders in the drill; the lesson itself stays the same.
+            </p>
+          </div>
           <Button
             type="button"
             data-testid="teach-begin"
@@ -634,6 +673,7 @@ export function TeachingApp() {
             orders={queue}
             flashIds={flash}
             coachHighlightIds={coachHighlightIds}
+            frontEmphasis={state ? frontEmphasis(state) : undefined}
             lessonFocus={lessonFocus}
             orderMode={orderMode && !feedback}
             showMapLegend={!desktopShell}
@@ -697,7 +737,7 @@ export function TeachingApp() {
                     onMove={onMove}
                     {...paperProps}
                   >
-                    <aside className="flex min-h-0 flex-col">{orderPanel}</aside>
+                    <aside className="flex h-full min-h-0 flex-col">{orderPanel}</aside>
                   </FloatingWindow>
                 )
               }

@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid hint request." }, { status: 400 })
   }
 
-  const state = authoritativeLessonState(parsed.data.lessonId, parsed.data.variant)
+  const state = authoritativeLessonState(parsed.data.lessonId, parsed.data.variant, parsed.data.difficulty)
   const meta = lessonMeta(parsed.data.lessonId, parsed.data.variant)
   const hints = coachHints(meta, state, parsed.data.variant)
   const hint = hints.find((item) => item.level === parsed.data.level) ?? null

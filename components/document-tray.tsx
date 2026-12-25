@@ -36,7 +36,7 @@ type DocumentTrayProps<Id extends string> = {
 
 /**
  * Bottom parchment tray: stowed papers sit as tabs.
- * Desktop — drag a tab up onto the map (or Enter) to take it out; drop highlight
+ * Desktop — click (or drag a tab up onto the map, or Enter) to take it out; drop highlight
  * while filing a paper in; sideways drag (or Alt+←/→) reorders tabs.
  * Phone — tab strip that swaps the stacked panel (same order as desktop).
  */
@@ -54,6 +54,8 @@ export function DocumentTray<Id extends string>({
   variant = "desktop",
 }: DocumentTrayProps<Id>) {
   const rootRef = useRef<HTMLElement>(null)
+  /** Set on a real drag lift/reorder so the trailing click does not also restore. */
+  const suppressClickRef = useRef(false)
   const drag = useRef<{
     id: Id
     pointerId: number
@@ -143,7 +145,7 @@ export function DocumentTray<Id extends string>({
               }
               title={
                 variant === "desktop"
-                  ? `${item.title ?? item.label} · Alt+←/→ reorder`
+                  ? `${item.title ?? item.label} · click or drag up to open · Alt+←/→ reorder`
                   : (item.title ?? item.label)
               }
               className={`document-tray-tab relative shrink-0 rounded-t-[3px] border border-b-0 px-3 py-1.5 font-display text-sm leading-none transition-[transform,box-shadow] duration-150 ease-out touch-none ${
@@ -156,11 +158,13 @@ export function DocumentTray<Id extends string>({
                   "linear-gradient(180deg, rgba(255,250,240,0.7) 0%, rgba(243,234,215,0.35) 100%)",
               }}
               onClick={() => {
-                if (drag.current?.moved) return
-                if (variant === "phone") {
-                  onRestore(item.id)
+                if (suppressClickRef.current) {
+                  suppressClickRef.current = false
+                  return
                 }
-                // Desktop: click focuses the tab for keyboard; Enter takes it out.
+                if (drag.current?.moved) return
+                // Phone swaps the panel; desktop click (no drag) takes the paper out.
+                onRestore(item.id)
               }}
               onKeyDown={(event) => {
                 if (variant === "phone") return
@@ -236,6 +240,7 @@ export function DocumentTray<Id extends string>({
                   /* already released */
                 }
                 if (!moved) return
+                suppressClickRef.current = true
                 const dy = event.clientY - state.startY
                 if (dy < -TRAY_LIFT_MIN_PX && onRestoreAt) {
                   onRestoreAt(id, event.clientX, event.clientY)

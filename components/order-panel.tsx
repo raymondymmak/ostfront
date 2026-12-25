@@ -51,8 +51,9 @@ export function OrderPanel({
   )
 
   return (
-    <ScrollArea className="h-full">
-      <div className="flex flex-col gap-3 p-4">
+    <div className="flex h-full min-h-0 flex-col" data-testid="orders-panel">
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-xl leading-none">Orders</h2>
           <Button
@@ -73,7 +74,7 @@ export function OrderPanel({
         <p className="text-sm text-muted-foreground">
           {closed
             ? "Orders are closed. Pan and zoom the map, open a province, or read the chronicle."
-            : "Drag between provinces or click a neighbor. Ctrl+Enter closes the fortnight."}
+            : "Drag between provinces, or click a province then click its target. Ctrl+Enter closes the fortnight."}
         </p>
         {hint && (
           <p
@@ -182,23 +183,6 @@ export function OrderPanel({
             )
           })}
         </ul>
-        {!hideEndTurn && (
-          <Button
-            type="button"
-            data-testid="end-turn"
-            disabled={busy || closed}
-            onClick={onEndTurn}
-            className="w-full"
-            size="lg"
-          >
-            {state.result
-              ? "The campaign is over"
-              : busy
-                ? "Stavka is deliberating…"
-                : (endTurnLabel ?? "Close the fortnight")}
-          </Button>
-        )}
-        {!hideEndTurn && <Separator />}
         <h3 className="text-xs tracking-wide text-muted-foreground uppercase">Your formations</h3>
         <ul className="flex flex-col gap-1">
           {forces.map(({ unit, province }) => (
@@ -216,8 +200,27 @@ export function OrderPanel({
             </li>
           ))}
         </ul>
-      </div>
-    </ScrollArea>
+        </div>
+      </ScrollArea>
+      {!hideEndTurn && (
+        <div className="shrink-0 border-t border-border bg-paper p-3" data-testid="orders-footer">
+          <Button
+            type="button"
+            data-testid="end-turn"
+            disabled={busy || closed}
+            onClick={onEndTurn}
+            className="w-full"
+            size="lg"
+          >
+            {state.result
+              ? "The campaign is over"
+              : busy
+                ? "Stavka is deliberating…"
+                : (endTurnLabel ?? "Close the fortnight")}
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }
 

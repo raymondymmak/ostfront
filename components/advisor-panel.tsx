@@ -12,6 +12,15 @@ import { queuedToPlayerOrders, type QueuedOrder } from "@/lib/orders"
 import type { GameState } from "@/lib/types"
 
 const STORAGE_KEY = "ostfront-advisor-v1"
+
+/** Drop persisted Chief-of-Staff chat (Play Again / Restart) even if the panel unmounts first. */
+export function clearAdvisorChatHistory() {
+  try {
+    window.sessionStorage.removeItem(STORAGE_KEY)
+  } catch {
+    /* private mode */
+  }
+}
 const HISTORY_KEEP = 16
 const HISTORY_SEND = 10
 
@@ -115,11 +124,7 @@ export function AdvisorPanel({
     setRequestError(null)
     setRetryQuestion(null)
     onHighlights([])
-    try {
-      window.sessionStorage.removeItem(STORAGE_KEY)
-    } catch {
-      /* private mode */
-    }
+    clearAdvisorChatHistory()
   }, [epoch, onHighlights])
 
   useEffect(() => {

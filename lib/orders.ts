@@ -13,6 +13,7 @@ import {
 } from "@/lib/engine/turn"
 import { queueMark, unitsOf } from "@/lib/gm/advisor-cards"
 import type { AdvisorOrder } from "@/lib/gm/advisor-types"
+import { fortDisplay } from "@/lib/ui/fort-display"
 import type { GameState, PlayerOrder, Purse, UnitKind } from "@/lib/types"
 
 export function leaveDepotGarrison<T extends { id: string; strength: number }>(
@@ -132,7 +133,11 @@ export function provinceActionState(
   const fortifyQueued = queue.some((order) => order.kind === "fortify" && order.from === provinceId)
   let fortifyReason: string | null = null
   if (fortifyQueued) fortifyReason = "Fortify queued"
-  else if ((province?.fort ?? 0) + (province?.fortPending ?? 0) >= 3) fortifyReason = "Fortified to level 3"
+  else if (province && fortDisplay(province).complete)
+    fortifyReason =
+      fortDisplay(province).pending > 0
+        ? "Fortification 3 / 3 · level 3 next fortnight"
+        : "Fortified to level 3"
   else if (budget.ip < FORTIFY_IP_COST) fortifyReason = `Need ${FORTIFY_IP_COST} industry to dig in`
   else if ((province?.supply ?? 0) < 40) fortifyReason = `Supply ${province?.supply ?? 0}, need 40 to dig`
   else if (!province?.units.some((unit) => unit.faction === "central")) fortifyReason = "No garrison to dig in"
