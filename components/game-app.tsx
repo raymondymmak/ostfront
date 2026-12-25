@@ -222,6 +222,22 @@ export function GameApp() {
     return legalTargets(game.state, selected.id, queue)
   }, [finished, selected, game.state, queue])
 
+  const mapTargetIds = useMemo(() => {
+    if (
+      !mapTargets ||
+      !(mapTargets.canOrder
+        ? mapTargets.move.length + mapTargets.attack.length > 0
+        : mapTargets.reach.move.length + mapTargets.reach.attack.length > 0)
+    ) {
+      return undefined
+    }
+    return {
+      move: mapTargets.canOrder ? mapTargets.move : mapTargets.reach.move,
+      attack: mapTargets.canOrder ? mapTargets.attack : mapTargets.reach.attack,
+      canOrder: mapTargets.canOrder,
+    }
+  }, [mapTargets])
+
   const encirclementRiskIds = useMemo(() => centralEncirclementRiskIds(game.state), [game.state])
   const front = useMemo(() => frontEmphasis(game.state), [game.state])
 
@@ -369,29 +385,41 @@ export function GameApp() {
     setHint(drop.reason)
   }
 
-  function addArrow(fromId: string, toId: string, commitAll = false) {
-    if (ordersLocked(Boolean(game.state.result))) return
-    const from = game.state.provinces.find((province) => province.id === fromId)
-    const to = game.state.provinces.find((province) => province.id === toId)
-    if (!from || !to || fromId === toId) return
-    setSelectedId(fromId)
-    const verdict = previewMarch(game.state, queue, fromId, toId, { commitAll })
-    if (!verdict.ok) {
-      setHint(verdict.hover)
-      return
-    }
-    setHint(verdict.warning)
-    const { kind, unitIds } = verdict
-    setQueue((current) => {
-      if (current.some((order) => order.kind === kind && order.from === fromId && order.to === toId)) {
-        return current
+  const addArrow = useCallback(
+    (fromId: string, toId: string, commitAll = false) => {
+      if (ordersLocked(Boolean(game.state.result))) return
+      const from = game.state.provinces.find((province) => province.id === fromId)
+      const to = game.state.provinces.find((province) => province.id === toId)
+      if (!from || !to || fromId === toId) return
+      setSelectedId(fromId)
+      const verdict = previewMarch(game.state, queue, fromId, toId, { commitAll })
+      if (!verdict.ok) {
+        setHint(verdict.hover)
+        return
       }
-      return [
-        ...current,
-        { id: crypto.randomUUID(), kind, from: fromId, to: toId, unitIds },
-      ]
-    })
-  }
+      setHint(verdict.warning)
+      const { kind, unitIds } = verdict
+      setQueue((current) => {
+        if (current.some((order) => order.kind === kind && order.from === fromId && order.to === toId)) {
+          return current
+        }
+        return [
+          ...current,
+          { id: crypto.randomUUID(), kind, from: fromId, to: toId, unitIds },
+        ]
+      })
+    },
+    [game.state, queue, setHint, setQueue, setSelectedId],
+  )
+
+  const targetHoverNote = useCallback(
+    (id: string, base: string) => {
+      if (!mapTargets) return base
+      const extra = mapProvinceHoverNote(mapTargets, id)
+      return extra ? `${base}\n${extra}` : base
+    },
+    [mapTargets],
+  )
 
   function recruit(provinceId: string, unitKind: UnitKind) {
     if (ordersLocked(Boolean(game.state.result))) return
@@ -759,26 +787,8 @@ export function GameApp() {
             showMapLegend={!desktopShell}
             showRails={showRails}
             onShowRails={setShowRails}
-            targetIds={
-              mapTargets &&
-              (mapTargets.canOrder
-                ? mapTargets.move.length + mapTargets.attack.length > 0
-                : mapTargets.reach.move.length + mapTargets.reach.attack.length > 0)
-                ? {
-                    move: mapTargets.canOrder ? mapTargets.move : mapTargets.reach.move,
-                    attack: mapTargets.canOrder ? mapTargets.attack : mapTargets.reach.attack,
-                    canOrder: mapTargets.canOrder,
-                  }
-                : undefined
-            }
-            targetHoverNote={
-              mapTargets
-                ? (id, base) => {
-                    const extra = mapProvinceHoverNote(mapTargets, id)
-                    return extra ? `${base}\n${extra}` : base
-                  }
-                : undefined
-            }
+            targetIds={mapTargetIds}
+            targetHoverNote={mapTargets ? targetHoverNote : undefined}
             onSelect={selectProvince}
             onDraw={addArrow}
             onChipDrop={finished ? undefined : onChipDrop}

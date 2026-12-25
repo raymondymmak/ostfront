@@ -331,26 +331,33 @@ export function TeachingApp() {
     setHint(drop.reason)
   }
 
-  function addArrow(fromId: string, toId: string, commitAll = false) {
-    if (!state || feedback) return
-    const from = state.provinces.find((province) => province.id === fromId)
-    const to = state.provinces.find((province) => province.id === toId)
-    if (!from || !to || fromId === toId) return
-    setSelectedId(fromId)
-    const verdict = previewMarch(state, queue, fromId, toId, { commitAll })
-    if (!verdict.ok) {
-      setHint(verdict.hover)
-      return
-    }
-    setHint(verdict.warning)
-    const { kind, unitIds } = verdict
-    setQueue((current) => {
-      if (current.some((order) => order.kind === kind && order.from === fromId && order.to === toId)) {
-        return current
+  const selectProvince = useCallback((id: string) => {
+    setSelectedId((current) => toggleSelection(current, id))
+  }, [])
+
+  const addArrow = useCallback(
+    (fromId: string, toId: string, commitAll = false) => {
+      if (!state || feedback) return
+      const from = state.provinces.find((province) => province.id === fromId)
+      const to = state.provinces.find((province) => province.id === toId)
+      if (!from || !to || fromId === toId) return
+      setSelectedId(fromId)
+      const verdict = previewMarch(state, queue, fromId, toId, { commitAll })
+      if (!verdict.ok) {
+        setHint(verdict.hover)
+        return
       }
-      return [...current, { id: crypto.randomUUID(), kind, from: fromId, to: toId, unitIds }]
-    })
-  }
+      setHint(verdict.warning)
+      const { kind, unitIds } = verdict
+      setQueue((current) => {
+        if (current.some((order) => order.kind === kind && order.from === fromId && order.to === toId)) {
+          return current
+        }
+        return [...current, { id: crypto.randomUUID(), kind, from: fromId, to: toId, unitIds }]
+      })
+    },
+    [state, feedback, queue, setHint, setQueue, setSelectedId],
+  )
 
   function fortify(provinceId: string) {
     if (!state || feedback) return
@@ -679,7 +686,7 @@ export function TeachingApp() {
             showMapLegend={!desktopShell}
             showRails={showRails}
             onShowRails={setShowRails}
-            onSelect={(id) => setSelectedId((current) => toggleSelection(current, id))}
+            onSelect={selectProvince}
             onDraw={addArrow}
             onChipDrop={feedback ? undefined : onChipDrop}
             onOverlay={setOverlay}
