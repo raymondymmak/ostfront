@@ -46,6 +46,12 @@ import { installWarMapLayers } from "@/lib/map/war-map-layers"
 import { cursorTipPosition, hoverBeyondBase } from "@/lib/ui/map-hover"
 import { marchPreviewLine, previewMarch } from "@/lib/ui/legal-targets"
 import { railFeatureCollection, type RailEnd } from "@/lib/map/rail-lines"
+import {
+  orderDataKey,
+  provinceCounterDataKey,
+  provinceLabelDataKey,
+  railDataKey,
+} from "@/lib/map/sync-keys"
 import { armedClickOrigin, clickProvince } from "@/lib/ui/click-order"
 import type { FrontEmphasis } from "@/lib/ui/front-emphasis"
 import type { ChipDrop } from "@/lib/ui/drag-order"
@@ -150,6 +156,13 @@ export function WarMap({
   const lessonFocusRef = useRef(lessonFocus)
   const provinceDataKeyRef = useRef<string>("")
   const highlightKeyRef = useRef<string>("")
+  const sourceKeysRef = useRef({
+    rivers: "",
+    labels: "",
+    counters: "",
+    orders: "",
+    rails: "",
+  })
   const propsRef = useRef<Snapshot>({
     provinces,
     treasury,
@@ -482,7 +495,15 @@ export function WarMap({
       loadedRef.current = true
       setMapReady(true)
       setLiveMap(map)
-      syncMap(map, propsRef.current, fittedRef, targetIdsRef.current, provinceDataKeyRef, highlightKeyRef)
+      syncMap(
+        map,
+        propsRef.current,
+        fittedRef,
+        targetIdsRef.current,
+        provinceDataKeyRef,
+        highlightKeyRef,
+        sourceKeysRef,
+      )
       // Lesson focus may have been set before the map finished loading — apply now.
       applyLessonFocusLayers(
         map as Parameters<typeof applyLessonFocusLayers>[0],
@@ -500,6 +521,7 @@ export function WarMap({
           targetIdsRef.current,
           provinceDataKeyRef,
           highlightKeyRef,
+          sourceKeysRef,
         )
       }
     })
@@ -511,6 +533,9 @@ export function WarMap({
       setMapReady(false)
       setLiveMap(null)
       fittedRef.current = false
+      provinceDataKeyRef.current = ""
+      highlightKeyRef.current = ""
+      sourceKeysRef.current = { rivers: "", labels: "", counters: "", orders: "", rails: "" }
       if (typeof window !== "undefined") {
         delete (window as Window & { __ostfrontMap?: maplibregl.Map }).__ostfrontMap
       }
@@ -551,7 +576,15 @@ export function WarMap({
     }
     const map = mapRef.current
     if (!map || !loadedRef.current) return
-    syncMap(map, propsRef.current, fittedRef, targetIds, provinceDataKeyRef, highlightKeyRef)
+    syncMap(
+      map,
+      propsRef.current,
+      fittedRef,
+      targetIds,
+      provinceDataKeyRef,
+      highlightKeyRef,
+      sourceKeysRef,
+    )
   }, [provinces, treasury, orders, selectedId, overlay, orderMode, showRails, onSelect, onDraw, targetHoverNote, targetIds])
 
   useEffect(() => {
@@ -725,6 +758,14 @@ export function WarMap({
   )
 }
 
+type SourceKeys = {
+  rivers: string
+  labels: string
+  counters: string
+  orders: string
+  rails: string
+}
+
 function syncMap(
   map: maplibregl.Map,
   snapshot: Snapshot,
@@ -732,6 +773,7 @@ function syncMap(
   targetIds: WarMapProps["targetIds"],
   provinceDataKey: { current: string },
   highlightKey: { current: string },
+  sourceKeys: { current: SourceKeys },
 ) {
   const rivers = map.getSource("rivers") as maplibregl.GeoJSONSource | undefined
   const provinces = map.getSource("provinces") as maplibregl.GeoJSONSource | undefined
@@ -742,14 +784,17 @@ function syncMap(
   const counters = map.getSource("province-counters") as maplibregl.GeoJSONSource | undefined
   if (!rivers || !provinces || !orders || !ends || !rails || !labelPoints || !counters) return
 
-  rivers.setData({
-    type: "FeatureCollection",
-    features: RIVER_LINES.map((river) => ({
-      type: "Feature",
-      properties: { id: river.id, name: river.name },
-      geometry: { type: "LineString", coordinates: river.coordinates },
-    })),
-  })
+  if (sourceKeys.current.rivers !== "static") {
+    rivers.setData({
+      type: "FeatureCollection",
+      features: RIVER_LINES.map((river) => ({
+        type: "Feature",
+        properties: { id: river.id, name: river.name },
+        geometry: { type: "LineString", coordinates: river.coordinates },
+      })),
+    })
+    sourceKeys.current.rivers = "static"
+  }
 
   const paintInput = targetIds
     ? { move: targetIds.move, attack: targetIds.attack, canOrder: targetIds.canOrder }
@@ -761,71 +806,91 @@ function syncMap(
   bounds.extend([THEATER_BBOX[0], THEATER_BBOX[1]])
   bounds.extend([THEATER_BBOX[2], THEATER_BBOX[3]])
   let hasGeometry = false
-  for (const province of snapshot.provinces) {
-    if (!geometryValid(province.polygon)) continue
-    hasGeometry = true
-    const strength = listedStrength(province.units)
-    eachCoord(province.polygon, (coord) => bounds.extend(coord))
-    // Base fills/lifts only — highlight role is feature-state (fade without setData).
-    const paint = provincePaintProperties(
-      { ...province, resourceYield: provinceResourceYield(province) },
-      snapshot.overlay,
-      "none",
-    )
-    features.push({
-      type: "Feature",
-      id: province.id,
-      properties: {
+  if (dataChanged || !fitted.current) {
+    for (const province of snapshot.provinces) {
+      if (!geometryValid(province.polygon)) continue
+      hasGeometry = true
+      const strength = listedStrength(province.units)
+      eachCoord(province.polygon, (coord) => bounds.extend(coord))
+      // Base fills/lifts only — highlight role is feature-state (fade without setData).
+      const paint = provincePaintProperties(
+        { ...province, resourceYield: provinceResourceYield(province) },
+        snapshot.overlay,
+        "none",
+      )
+      features.push({
+        type: "Feature",
         id: province.id,
-        name: province.name,
-        controller: province.controller,
-        supply: province.supply,
-        unrest: province.unrest,
-        strength,
-        ...paint,
-      },
-      geometry: province.polygon,
-    })
+        properties: {
+          id: province.id,
+          name: province.name,
+          controller: province.controller,
+          supply: province.supply,
+          unrest: province.unrest,
+          strength,
+          ...paint,
+        },
+        geometry: province.polygon,
+      })
+    }
+  } else {
+    hasGeometry = snapshot.provinces.some((province) => geometryValid(province.polygon))
   }
   if (dataChanged) {
     provinces.setData({ type: "FeatureCollection", features })
     provinceDataKey.current = nextDataKey
   }
 
-  labelPoints.setData(provinceLabelCollection(snapshot.provinces, snapshot.selectedId))
-  counters.setData(provinceCounterCollection(snapshot.provinces))
-
-  const byId = new Map(snapshot.provinces.map((province) => [province.id, province]))
-  const lines: GeoJSON.Feature[] = []
-  const tips: GeoJSON.Feature[] = []
-  for (const order of snapshot.orders) {
-    if (!order.to) continue
-    const from = byId.get(order.from)
-    const to = byId.get(order.to)
-    if (!from || !to) continue
-    lines.push({
-      type: "Feature",
-      properties: { kind: order.kind },
-      geometry: { type: "LineString", coordinates: [from.centroid, to.centroid] },
-    })
-    tips.push({
-      type: "Feature",
-      properties: { kind: order.kind },
-      geometry: { type: "Point", coordinates: to.centroid },
-    })
+  const nextLabelKey = provinceLabelDataKey(snapshot.provinces, snapshot.selectedId)
+  if (nextLabelKey !== sourceKeys.current.labels) {
+    labelPoints.setData(provinceLabelCollection(snapshot.provinces, snapshot.selectedId))
+    sourceKeys.current.labels = nextLabelKey
   }
-  orders.setData({ type: "FeatureCollection", features: lines })
-  ends.setData({ type: "FeatureCollection", features: tips })
+  const nextCounterKey = provinceCounterDataKey(snapshot.provinces)
+  if (nextCounterKey !== sourceKeys.current.counters) {
+    counters.setData(provinceCounterCollection(snapshot.provinces))
+    sourceKeys.current.counters = nextCounterKey
+  }
 
-  const railEnds: RailEnd[] = snapshot.provinces.map((province) => ({
-    id: province.id,
-    neighbors: province.neighbors,
-    rail: province.rail,
-    controller: province.controller,
-    anchor: province.centroid,
-    polygon: province.polygon,
-  }))
-  rails.setData(railFeatureCollection(railEnds, snapshot.selectedId))
+  const nextOrderKey = orderDataKey(snapshot.orders, snapshot.provinces)
+  if (nextOrderKey !== sourceKeys.current.orders) {
+    const byId = new Map(snapshot.provinces.map((province) => [province.id, province]))
+    const lines: GeoJSON.Feature[] = []
+    const tips: GeoJSON.Feature[] = []
+    for (const order of snapshot.orders) {
+      if (!order.to) continue
+      const from = byId.get(order.from)
+      const to = byId.get(order.to)
+      if (!from || !to) continue
+      lines.push({
+        type: "Feature",
+        properties: { kind: order.kind },
+        geometry: { type: "LineString", coordinates: [from.centroid, to.centroid] },
+      })
+      tips.push({
+        type: "Feature",
+        properties: { kind: order.kind },
+        geometry: { type: "Point", coordinates: to.centroid },
+      })
+    }
+    orders.setData({ type: "FeatureCollection", features: lines })
+    ends.setData({ type: "FeatureCollection", features: tips })
+    sourceKeys.current.orders = nextOrderKey
+  }
+
+  const nextRailKey = railDataKey(snapshot.provinces, snapshot.selectedId)
+  if (nextRailKey !== sourceKeys.current.rails) {
+    const railEnds: RailEnd[] = snapshot.provinces.map((province) => ({
+      id: province.id,
+      neighbors: province.neighbors,
+      rail: province.rail,
+      controller: province.controller,
+      anchor: province.centroid,
+      polygon: province.polygon,
+    }))
+    rails.setData(railFeatureCollection(railEnds, snapshot.selectedId))
+    sourceKeys.current.rails = nextRailKey
+  }
   const railVisibility = snapshot.showRails ? "visible" : "none"
   for (const id of ["rail-casing", "rail-track", "rail-cut"]) {
     if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", railVisibility)
