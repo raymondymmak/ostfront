@@ -111,6 +111,12 @@ export const GMTurnSchema = z.object({
   diplomacy: z.array(z.string()),
 })
 
+export const TurnNarrativeSchema = z.object({
+  narration: z.string().min(1),
+  diplomacy: z.array(z.string()),
+  press: z.array(z.string()),
+})
+
 export const BattleFactsSchema = z.object({
   targetId: z.string().min(1),
   attacker: z.enum(["central", "russia"]),
@@ -443,3 +449,17 @@ export const OPENAI_GM_JSON_SCHEMA = {
     },
   },
 } as const
+
+export const NARRATIVE_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["narration", "diplomacy", "press"],
+  properties: {
+    narration: { type: "string" },
+    diplomacy: { type: "array", items: { type: "string" } },
+    press: { type: "array", items: { type: "string" } },
+  },
+} as const
+
+/** OpenAI structured outputs (`strict: true`) use the same required narrative fields. */
+export const OPENAI_NARRATIVE_JSON_SCHEMA = NARRATIVE_JSON_SCHEMA

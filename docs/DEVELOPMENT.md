@@ -32,7 +32,7 @@ CI runs typecheck, lint (0 warnings), test, and build on every PR.
 
 ## Environment
 
-Copy `.env.example` to `.env.local` only if you want a live Chief of Staff or teach coach. The game is fully playable with none of these set. Closing a fortnight does not call a model.
+Copy `.env.example` to `.env.local` only if you want a live Chief of Staff, teach coach, or chronicle prose. The game is fully playable with none of these set. Closing a fortnight still uses Stavka for Russian orders.
 
 ```
 OPENAI_API_KEY=
@@ -44,11 +44,11 @@ LLM_MODEL=gpt-4o-mini
 LLM_MODEL_STRONG=
 ```
 
-`OPENAI_API_KEY` is tried first. `OPENAI_MODEL` defaults to `gpt-6.1-terra`. `OPENAI_REASONING_EFFORT` defaults to `medium` (`none`, `low`, `medium`, `high`, `xhigh`, `max` on Chat Completions as `reasoning_effort`). `LLM_BASE_URL` is the backup OpenAI-compatible chat-completions endpoint (OpenRouter in production) and is unchanged. Optional `LLM_HTTP_REFERER` and `LLM_HTTP_TITLE` are sent on that backup only. The chief of staff uses the first provider's model. `LLM_MODEL_STRONG` still exists for the unused turn cascade tests. Coach clocks stay shorter than the 120s turn function.
+`OPENAI_API_KEY` is tried first. `OPENAI_MODEL` defaults to `gpt-6.1-terra`. `OPENAI_REASONING_EFFORT` defaults to `medium` (`none`, `low`, `medium`, `high`, `xhigh`, `max` on Chat Completions as `reasoning_effort`). `LLM_BASE_URL` is the backup OpenAI-compatible chat-completions endpoint (OpenRouter in production) and is unchanged. Optional `LLM_HTTP_REFERER` and `LLM_HTTP_TITLE` are sent on that backup only. The chief of staff uses the first provider's model. `LLM_MODEL_STRONG` is the optional stronger narrative model. Coach clocks stay shorter than the 120s turn function.
 
-When either key is present, the Chief of Staff and the teach coach may call a model. Closing a fortnight does not: `playTurn` always uses Stavka for Russian orders, narration, events, and diplomacy (ADR 024). The provider order for coach calls is OpenAI, then the `LLM_*` backup, then the offline rules coach. A provider is skipped when its key is missing, and the chain moves on after a timeout, HTTP 429 or 5xx, an empty reply, or JSON that will not parse or validate. Coach clocks stay shorter than the turn function. The unused turn cascade still lives in `lib/gm/cascade.ts` for tests; `LLM_MODEL_STRONG` is not used on the live fortnight. The turn function allows 120 seconds, and the browser waits longer than that.
+When either key is present, the Chief of Staff, the teach coach, and the live fortnight chronicle may call a model. `playTurn` still uses Stavka for Russian orders and the engine for the outcome, then asks the model for narration, diplomacy, and press grounded in that resolved record (ADR 027). The provider order is OpenAI, then the `LLM_*` backup, then Stavka's canned chronicle text. A provider is skipped when its key is missing, and the chain moves on after a timeout, HTTP 429 or 5xx, an empty reply, or JSON that will not parse or validate. Coach clocks stay shorter than the turn function. The turn function allows 120 seconds, and the browser waits longer than that.
 
-Coach and unused turn-cascade OpenRouter calls ask for low reasoning effort and leave that trace out of the message, with a 4000-token completion cap. Invalid JSON, a schema miss, or an empty message (the budget was spent reasoning and `content` came back blank) is tried once more when about eight seconds of `GM_BUDGET_MS` remain. Cascade debug lines add `finish length` when the reply was cut off, and token counts, including reasoning tokens, when the provider sent them. Live fortnights do not make those calls.
+Coach and turn-narrative OpenRouter calls ask for low reasoning effort and leave that trace out of the message, with a 4000-token completion cap. Invalid JSON, a schema miss, or an empty message (the budget was spent reasoning and `content` came back blank) is tried once more when about eight seconds of `GM_BUDGET_MS` remain. Cascade debug lines add `finish length` when the reply was cut off, and token counts, including reasoning tokens, when the provider sent them.
 
 ### Campaign storage (Upstash Redis)
 

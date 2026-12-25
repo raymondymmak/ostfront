@@ -1,20 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createInitialState } from "@/lib/data/scenario"
-import { fetchGmWithCascade } from "@/lib/gm/cascade"
+import { resolveTurn } from "@/lib/engine/turn"
+import { buildStaffTurn, fetchGmWithCascade } from "@/lib/gm/cascade"
 import { llmChat, llmChatChain } from "@/lib/gm/llm"
+import { mockAiTurn } from "@/lib/gm/mock"
 import {
   DEFAULT_OPENAI_MODEL,
   providerAttemptTimeout,
   resolveOpenAiReasoningEffort,
   resolveProviderChain,
 } from "@/lib/gm/providers"
-import { OPENAI_GM_JSON_SCHEMA } from "@/lib/schema"
+import { OPENAI_NARRATIVE_JSON_SCHEMA } from "@/lib/schema"
+import type { GameState, PlayerOrder } from "@/lib/types"
 
 const TURN = {
   narration: "The front holds.",
-  proposals: [],
-  events: [{ type: "strike", province: "lwow", note: null }],
   diplomacy: ["Quiet."],
+  press: [] as string[],
+}
+
+function narrativeInput(state: GameState = createInitialState(), orders: PlayerOrder[] = []) {
+  const staff = mockAiTurn(state, orders)
+  const gm = buildStaffTurn(state, staff, { proposals: [], notes: [] })
+  const { record } = resolveTurn(structuredClone(state), gm)
+  return { opening: state, orders, staff, record }
 }
 
 type Call = { url: string; body: Record<string, unknown>; headers: Record<string, string> }
@@ -101,18 +110,17 @@ describe("provider chain", () => {
     expect(providerAttemptTimeout(90_000, false, 45_000)).toBe(45_000)
   })
 
-  it("uses a strict OpenAI schema without const or optional note", () => {
-    const text = JSON.stringify(OPENAI_GM_JSON_SCHEMA)
+  it("uses a strict OpenAI narrative schema without proposals or events", () => {
+    const text = JSON.stringify(OPENAI_NARRATIVE_JSON_SCHEMA)
     expect(text).not.toContain('"const"')
-    const events = OPENAI_GM_JSON_SCHEMA.properties.events.items
-    expect(events.required).toEqual(["type", "province", "note"])
-    expect(events.properties.note.type).toEqual(["string", "null"])
-    expect(OPENAI_GM_JSON_SCHEMA.additionalProperties).toBe(false)
+    expect(OPENAI_NARRATIVE_JSON_SCHEMA.required).toEqual(["narration", "diplomacy", "press"])
+    expect(OPENAI_NARRATIVE_JSON_SCHEMA.additionalProperties).toBe(false)
+    expect(text).not.toContain("proposals")
   })
 
   it("asks OpenAI with reasoning_effort and strict json_schema, and does not call OpenRouter on success", async () => {
     const calls = installFetch(() => completion(JSON.stringify(TURN)))
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(true)
     expect(calls).toHaveLength(1)
     expect(calls[0]?.url).toBe("https://api.openai.com/v1/chat/completions")
@@ -124,7 +132,7 @@ describe("provider chain", () => {
     expect(calls[0]?.body).not.toHaveProperty("max_tokens")
     const format = calls[0]?.body.response_format as { json_schema: { strict: boolean; name: string } }
     expect(format.json_schema.strict).toBe(true)
-    expect(format.json_schema.name).toBe("gm_turn")
+    expect(format.json_schema.name).toBe("turn_narrative")
     expect(calls[0]?.headers["http-referer"]).toBeUndefined()
     expect(calls[0]?.headers.authorization).toBe("Bearer sk-openai-test-key")
     const logged = vi.mocked(console.info).mock.calls.map((args) => String(args[0])).join("\n")
@@ -137,7 +145,7 @@ describe("provider chain", () => {
       if (index === 0) return httpError(400, "unsupported parameter: reasoning_effort")
       return completion(JSON.stringify(TURN))
     })
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(true)
     expect(calls).toHaveLength(2)
     expect(calls.every((call) => call.url.includes("api.openai.com"))).toBe(true)
@@ -150,7 +158,7 @@ describe("provider chain", () => {
       if (url.includes("api.openai.com")) return httpError(429, "rate limit")
       return completion(JSON.stringify(TURN))
     })
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(true)
     expect(calls[0]?.url).toContain("api.openai.com")
     expect(calls[1]?.url).toBe("https://openrouter.ai/api/v1/chat/completions")
@@ -175,7 +183,7 @@ describe("provider chain", () => {
       if (url.includes("api.openai.com")) return httpError(502, "upstream")
       return completion(JSON.stringify(TURN))
     })
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(true)
     expect(calls.map((call) => call.url)).toEqual([
       "https://api.openai.com/v1/chat/completions",
@@ -188,7 +196,7 @@ describe("provider chain", () => {
       if (url.includes("api.openai.com")) return completion(null)
       return completion(JSON.stringify(TURN))
     })
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(true)
     expect(calls).toHaveLength(2)
     expect(calls[1]?.url).toContain("openrouter.ai")
@@ -199,7 +207,7 @@ describe("provider chain", () => {
       if (url.includes("api.openai.com")) return completion("not json at all")
       return completion(JSON.stringify(TURN))
     })
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(true)
     expect(calls).toHaveLength(2)
   })
@@ -209,7 +217,7 @@ describe("provider chain", () => {
       if (url.includes("api.openai.com")) return completion(JSON.stringify({ narration: 1 }))
       return completion(JSON.stringify(TURN))
     })
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(true)
     expect(calls).toHaveLength(2)
   })
@@ -220,7 +228,7 @@ describe("provider chain", () => {
       return completion(JSON.stringify(TURN))
     })
     const started = Date.now()
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     const elapsed = Date.now() - started
     expect(result.ok).toBe(true)
     expect(calls).toHaveLength(2)
@@ -231,7 +239,7 @@ describe("provider chain", () => {
   it("skips OpenAI when the key is missing and keeps the OpenRouter call", async () => {
     delete process.env.OPENAI_API_KEY
     const calls = installFetch(() => completion(JSON.stringify(TURN)))
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(true)
     expect(calls).toHaveLength(1)
     expect(calls[0]?.url).toContain("openrouter.ai")
@@ -240,7 +248,7 @@ describe("provider chain", () => {
 
   it("falls through to the staff simulation when both providers fail", async () => {
     installFetch(() => httpError(500, "down"))
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.debug.provider).toBe("openrouter")
@@ -250,7 +258,7 @@ describe("provider chain", () => {
   it("names OpenAI on the staff-simulation debug line when it is the only provider", async () => {
     delete process.env.LLM_API_KEY
     installFetch(() => httpError(503, "unavailable"))
-    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.debug.provider).toBe("openai")
@@ -258,13 +266,22 @@ describe("provider chain", () => {
     expect(result.debug.modelEnv).toBe("OPENAI_MODEL")
   })
 
-  it("closes a fortnight without calling a provider when keys are set", async () => {
+  it("asks the model for chronicle text after Stavka resolves the fortnight", async () => {
     const calls = installFetch(() => completion(JSON.stringify(TURN)))
     const { playTurn } = await import("@/lib/gm")
     const { record } = await playTurn(createInitialState(), [])
-    expect(calls).toHaveLength(0)
-    expect(record.gmSource).toBe("mock")
+    expect(calls).toHaveLength(1)
+    expect(record.gmSource).toBe("llm")
+    expect(record.narration).toBe("The front holds.")
+    expect(record.diplomacy).toEqual(["Quiet."])
     expect(record.warning).toBeUndefined()
+    const user = String(
+      (calls[0]?.body.messages as Array<{ role: string; content: string }> | undefined)?.find(
+        (message) => message.role === "user",
+      )?.content ?? "",
+    )
+    expect(user).toContain("Stavka orders (already locked):")
+    expect(user).toContain("Engine resolutions:")
   })
 })
 

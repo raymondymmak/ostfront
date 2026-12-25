@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createInitialState } from "@/lib/data/scenario"
-import { llmAiTurn, readUsage } from "@/lib/gm/llm"
+import { resolveTurn } from "@/lib/engine/turn"
+import { buildStaffTurn } from "@/lib/gm/cascade"
+import { llmNarrativeTurn, readUsage } from "@/lib/gm/llm"
+import { mockAiTurn } from "@/lib/gm/mock"
 import type { GameState } from "@/lib/types"
 
 const { logCalls } = vi.hoisted(() => ({
@@ -15,9 +18,15 @@ vi.mock("@/lib/gm/llm-log", () => ({
 
 const TURN = {
   narration: 'He said "hold" the {line}.',
-  proposals: [],
-  events: [],
   diplomacy: ["Quiet."],
+  press: [] as string[],
+}
+
+function narrativeContext(state: GameState) {
+  const staff = mockAiTurn(state, [])
+  const gm = buildStaffTurn(state, staff, { proposals: [], notes: [] })
+  const { record } = resolveTurn(structuredClone(state), gm)
+  return { opening: state, staff, record }
 }
 
 const EMPTY_USAGE = {
@@ -77,13 +86,13 @@ describe("game master JSON", () => {
     const { fetchMock, bodies } = stubFetch([
       { body: completion(fenced, { usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 } }) },
     ])
-    const result = await llmAiTurn(state, [], {
+    const result = await llmNarrativeTurn(narrativeContext(state), {
       model: "z-ai/glm-5.3-flash",
       timeoutMs: 20_000,
       budgetDeadline: Date.now() + 40_000,
     })
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.turn.narration).toContain("{line}")
+    if (result.ok) expect(result.narrative.narration).toContain("{line}")
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(bodies[0]).toMatchObject({
       max_tokens: 4000,
@@ -103,7 +112,7 @@ describe("game master JSON", () => {
   it("reads a JSON object wrapped in leading and trailing prose", async () => {
     const prose = `Staff note before.\n${JSON.stringify(TURN)}\nTrailing } brace.`
     const { fetchMock } = stubFetch([{ body: completion(prose) }])
-    const result = await llmAiTurn(state, [], {
+    const result = await llmNarrativeTurn(narrativeContext(state), {
       model: "z-ai/glm-5.3-flash",
       timeoutMs: 20_000,
       budgetDeadline: Date.now() + 40_000,
@@ -111,8 +120,8 @@ describe("game master JSON", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(result.ok).toBe(true)
     if (result.ok) {
-      expect(result.turn.narration).toContain("{line}")
-      expect(result.turn.diplomacy).toEqual(["Quiet."])
+      expect(result.narrative.narration).toContain("{line}")
+      expect(result.narrative.diplomacy).toEqual(["Quiet."])
     }
   })
 
@@ -126,7 +135,7 @@ describe("game master JSON", () => {
       },
       { body: completion(JSON.stringify(TURN)) },
     ])
-    const result = await llmAiTurn(state, [], {
+    const result = await llmNarrativeTurn(narrativeContext(state), {
       model: "z-ai/glm-5.3-flash",
       timeoutMs: 20_000,
       budgetDeadline: Date.now() + 40_000,
@@ -153,7 +162,7 @@ describe("game master JSON", () => {
       },
       { body: completion(JSON.stringify(TURN)) },
     ])
-    const result = await llmAiTurn(state, [], {
+    const result = await llmNarrativeTurn(narrativeContext(state), {
       model: "z-ai/glm-5.3-flash",
       timeoutMs: 20_000,
       budgetDeadline: Date.now() + 1_000,
@@ -191,7 +200,7 @@ describe("game master JSON", () => {
     })
     vi.stubGlobal("fetch", fetchMock)
 
-    const result = await llmAiTurn(state, [], {
+    const result = await llmNarrativeTurn(narrativeContext(state), {
       model: "z-ai/glm-5.3-flash",
       timeoutMs: 20_000,
       budgetDeadline: Date.now() + 40_000,
@@ -231,7 +240,7 @@ describe("game master JSON", () => {
       },
       { body: completion(JSON.stringify(TURN)) },
     ])
-    const result = await llmAiTurn(state, [], {
+    const result = await llmNarrativeTurn(narrativeContext(state), {
       model: "z-ai/glm-5.3-flash",
       timeoutMs: 3_000,
       budgetDeadline: Date.now() + 3_000,
@@ -254,10 +263,10 @@ describe("game master JSON", () => {
 
   it("retries a schema miss once", async () => {
     const { fetchMock } = stubFetch([
-      { body: completion(JSON.stringify({ narration: 1, proposals: [], events: [], diplomacy: [] })) },
+      { body: completion(JSON.stringify({ narration: 1, diplomacy: [], press: [] })) },
       { body: completion(JSON.stringify(TURN)) },
     ])
-    const result = await llmAiTurn(state, [], {
+    const result = await llmNarrativeTurn(narrativeContext(state), {
       model: "z-ai/glm-5.3-flash",
       timeoutMs: 20_000,
       budgetDeadline: Date.now() + 40_000,
@@ -272,7 +281,7 @@ describe("game master JSON", () => {
       { status: 400, body: { error: { message: "unsupported parameter: reasoning" } } },
       { body: completion(JSON.stringify(TURN)) },
     ])
-    const result = await llmAiTurn(state, [], {
+    const result = await llmNarrativeTurn(narrativeContext(state), {
       model: "z-ai/glm-5.3-flash",
       timeoutMs: 20_000,
       budgetDeadline: Date.now() + 40_000,
