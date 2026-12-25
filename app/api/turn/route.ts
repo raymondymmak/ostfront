@@ -13,7 +13,7 @@ import {
 } from "@/lib/campaign/store"
 import { ServerTurnRequestSchema } from "@/lib/schema"
 
-/** 120s. Fluid Compute allows 300s on Hobby. The 90s game-master budget finishes inside this. */
+/** 120s. Fluid Compute allows 300s on Hobby. Redis and a cold isolate can still be slow; the engine work itself is milliseconds. */
 export const maxDuration = 120
 
 const GENERIC_TURN_ERROR = "The staff could not close the fortnight. Try again in a moment."

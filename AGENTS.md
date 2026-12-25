@@ -45,4 +45,4 @@ If `DEMO_URL` is unset, the script warns and uses production `https://raymondymm
 
 Plus pattern scrubbing for common `_vercel_share` / bypass query shapes. **Unknown** tokens are not redacted — do not paste secrets into URLs or logs. Does **not** scrub npm’s command-line echo.
 
-**Flags:** `--continue` runs later steps after a normal failure; `--allow-fallback` allows Staff simulation in chronicle checks and **SKIP** (not PASS) when step 16 truly has no cards (live cards are still accepted when present); `--force-fail` verifies non-zero exit.
+**Flags:** `--continue` runs later steps after a normal failure; `--allow-fallback` still allows **SKIP** (not PASS) when step 16 truly has no cards (live cards are still accepted when present). Chronicle checks require the **Staff simulation** badge, which is the live turn path; `--force-fail` verifies non-zero exit.

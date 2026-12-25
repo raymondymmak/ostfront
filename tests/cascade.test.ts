@@ -151,13 +151,12 @@ describe("fetchGmWithCascade", () => {
         abortReason: "The operation was aborted due to timeout",
       }),
     )
-    const { playTurn } = await import("@/lib/gm")
-    const { record } = await playTurn(createInitialState(), [])
-    expect(record.gmSource).toBe("mock")
-    expect(record.warning).toBe(
-      "The game master could not be reached (timeout). The staff simulation took the turn.",
-    )
-    expect(record.gmDebug).toBe(
+    const { fetchGmWithCascade } = await import("@/lib/gm/cascade")
+    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.warning).toBe("The game master could not be reached (timeout).")
+    expect(formatGmDebug(result.debug)).toBe(
       "debug: path llm · abort: The operation was aborted due to timeout · 14002ms · model cheap-model (LLM_MODEL) · provider openrouter · http none · content n/a · fallback staff simulation",
     )
   })
@@ -174,18 +173,19 @@ describe("fetchGmWithCascade", () => {
         message: "LLM HTTP 502",
       }),
     )
-    const { playTurn } = await import("@/lib/gm")
-    const { record } = await playTurn(createInitialState(), [])
-    expect(record.warning).toBe(
-      "The game master could not be reached (HTTP 502). The staff simulation took the turn.",
-    )
-    expect(record.gmDebug).toContain("path llm")
-    expect(record.gmDebug).toContain("http 502")
-    expect(record.gmDebug).toContain("420ms")
-    expect(record.gmDebug).toContain("model cheap-model (LLM_MODEL)")
-    expect(record.gmDebug).toContain("content n/a")
-    expect(record.gmDebug).toContain("fallback staff simulation")
-    expect(record.gmDebug).not.toMatch(/sk-|Bearer|LLM_API_KEY/)
+    const { fetchGmWithCascade } = await import("@/lib/gm/cascade")
+    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.warning).toBe("The game master could not be reached (HTTP 502).")
+    const debug = formatGmDebug(result.debug)
+    expect(debug).toContain("path llm")
+    expect(debug).toContain("http 502")
+    expect(debug).toContain("420ms")
+    expect(debug).toContain("model cheap-model (LLM_MODEL)")
+    expect(debug).toContain("content n/a")
+    expect(debug).toContain("fallback staff simulation")
+    expect(debug).not.toMatch(/sk-|Bearer|LLM_API_KEY/)
   })
 
   it("marks null content as empty", async () => {
@@ -198,14 +198,15 @@ describe("fetchGmWithCascade", () => {
         abortReason: "empty message",
       }),
     )
-    const { playTurn } = await import("@/lib/gm")
-    const { record } = await playTurn(createInitialState(), [])
-    expect(record.warning).toBe(
-      "The game master could not be reached (empty response). The staff simulation took the turn.",
-    )
-    expect(record.gmDebug).toContain("content empty")
-    expect(record.gmDebug).toContain("800ms")
-    expect(record.gmDebug).toContain("fallback staff simulation")
+    const { fetchGmWithCascade } = await import("@/lib/gm/cascade")
+    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.warning).toBe("The game master could not be reached (empty response).")
+    const debug = formatGmDebug(result.debug)
+    expect(debug).toContain("content empty")
+    expect(debug).toContain("800ms")
+    expect(debug).toContain("fallback staff simulation")
   })
 
   it("labels a failed strong-model retry as the cascade path", async () => {
@@ -228,29 +229,31 @@ describe("fetchGmWithCascade", () => {
           abortReason: "The operation was aborted due to timeout",
         }),
       )
-    const { playTurn } = await import("@/lib/gm")
-    const { record } = await playTurn(createInitialState(), [])
-    expect(record.warning).toBe(
-      "Game master could not produce valid JSON. The staff simulation took the turn.",
-    )
-    expect(record.gmDebug).toBe(
+    const { fetchGmWithCascade } = await import("@/lib/gm/cascade")
+    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.warning).toBe("Game master could not produce valid JSON.")
+    expect(formatGmDebug(result.debug)).toBe(
       "debug: path cascade · abort: The operation was aborted due to timeout (after zod) · 10100ms · model strong-model (LLM_MODEL_STRONG) · provider openrouter · http none · content n/a · fallback staff simulation",
     )
   })
 
-  it("leaves the chronicle quiet when the model answers", async () => {
+  it("does not call the turn model from playTurn even when a key is set", async () => {
     const llm = await import("@/lib/gm/llm")
-    vi.spyOn(llm, "llmAiTurn").mockResolvedValue({
+    const spy = vi.spyOn(llm, "llmAiTurn").mockResolvedValue({
       ok: true,
-      turn: { narration: "Staff notes.", proposals: [], events: [], diplomacy: [] },
+      turn: { narration: "Staff notes.", proposals: [], events: [], diplomacy: ["Model line."] },
       latencyMs: 30,
       zodIssueCount: 0,
     })
     const { playTurn } = await import("@/lib/gm")
     const { record } = await playTurn(createInitialState(), [])
-    expect(record.gmSource).toBe("llm")
+    expect(spy).not.toHaveBeenCalled()
+    expect(record.gmSource).toBe("mock")
     expect(record.warning).toBeUndefined()
     expect(record.gmDebug).toBeUndefined()
+    expect(record.diplomacy).not.toContain("Model line.")
   })
 })
 

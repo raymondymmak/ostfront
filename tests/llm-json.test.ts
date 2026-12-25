@@ -191,11 +191,13 @@ describe("game master JSON", () => {
     })
     vi.stubGlobal("fetch", fetchMock)
 
-    const { playTurn } = await import("@/lib/gm")
-    const { record } = await playTurn(state, [])
+    const result = await llmAiTurn(state, [], {
+      model: "z-ai/glm-5.3-flash",
+      timeoutMs: 20_000,
+      budgetDeadline: Date.now() + 40_000,
+    })
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(record.gmSource).toBe("llm")
-    expect(record.gmDebug).toBeUndefined()
+    expect(result.ok).toBe(true)
     expect(logCalls[0]).toMatchObject({
       kind: "turn",
       attempt: 1,
@@ -229,19 +231,19 @@ describe("game master JSON", () => {
       },
       { body: completion(JSON.stringify(TURN)) },
     ])
-    const { playTurn } = await import("@/lib/gm")
-    const { record } = await playTurn(state, [])
+    const result = await llmAiTurn(state, [], {
+      model: "z-ai/glm-5.3-flash",
+      timeoutMs: 3_000,
+      budgetDeadline: Date.now() + 3_000,
+    })
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(record.gmSource).toBe("mock")
-    expect(record.gmDebug).toContain("path llm")
-    expect(record.gmDebug).toContain("abort: empty message")
-    expect(record.gmDebug).toContain("content empty")
-    expect(record.gmDebug).toContain("http none")
-    expect(record.gmDebug).toContain("finish length")
-    expect(record.gmDebug).toContain("reasoning 1800")
-    expect(record.gmDebug).toContain("tokens prompt 900 completion 1800 total 2700")
-    expect(record.gmDebug).toContain("fallback staff simulation")
-    expect(record.gmDebug).not.toContain("secret-should-not-log")
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.kind).toBe("empty")
+      expect(result.finishReason).toBe("length")
+      expect(result.usage?.reasoningTokens).toBe(1800)
+    }
+    expect(JSON.stringify(logCalls)).not.toContain("secret-should-not-log")
     expect(logCalls[0]).toMatchObject({
       outcome: "empty",
       finishReason: "length",

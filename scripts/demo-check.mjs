@@ -546,14 +546,12 @@ async function assertGameMasterChronicle(page, allowFallback) {
   const chronicle = page.locator("[data-testid=chronicle]")
   const gm = chronicle.getByText("Game master", { exact: true })
   const staff = chronicle.getByText("Staff simulation", { exact: true })
-  if (await gm.isVisible()) return
-  if (await staff.isVisible()) {
-    if (allowFallback) return
-    throw new Error(
-      "Chronicle shows Staff simulation (GM fallback), not Game master. Re-run with --allow-fallback to allow staff mode.",
-    )
+  if (await staff.isVisible()) return
+  if (await gm.isVisible()) {
+    throw new Error("Chronicle still shows Game master; live fortnights use Staff simulation.")
   }
-  throw new Error("Chronicle missing Game master badge (and no Staff simulation badge).")
+  if (allowFallback) return
+  throw new Error("Chronicle missing Staff simulation badge.")
 }
 
 /** @param {ReturnType<typeof parseCli>} cli @param {{ appUrl: string, shareEntryUrl: string | null }} targets */
@@ -1458,7 +1456,7 @@ function buildSteps(cli, targets) {
     },
     {
       id: "19-chronicle-gm",
-      name: "GM narration and Game master badge",
+      name: "GM narration and Staff simulation badge",
       async run({ page }) {
         await openChronicleDrawer(page)
         const chronicle = page.locator("[data-testid=chronicle]")

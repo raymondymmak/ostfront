@@ -27,3 +27,4 @@ The first provider gets about half of `GM_BUDGET_MS` (default 90s, per-call cap 
 - Both keys: OpenAI answers when it returns valid JSON inside its half of the budget.
 - The advisor browser abort stays 25s. With both keys the 20s coach budget is split so the backup still fits.
 - The eval judge uses the first configured provider. `EVAL_JUDGE_MODEL` must be a model that provider serves.
+- Live fortnights no longer call this chain (ADR 024). The Chief of Staff and the teach coach still do.

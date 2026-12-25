@@ -31,7 +31,7 @@ Browser updates map, optional Log drawer chronicle, clears order queue
 | `components/` | Map, HUD, panels | `game-app.tsx` (branches to `campaign-start.tsx` pre-Begin), `war-map.tsx`, `hud.tsx`, `hud-options-menu.tsx`, `floating-window.tsx`, `document-tray.tsx`, `ohl-orders-window.tsx`, `odds-bar.tsx` |
 | `lib/ui/` | Client-only UX helpers (not engine truth) | `legal-targets.ts`, `odds-band.ts`, `goal-copy.ts`, `campaign-shell.ts`, `table-windows.ts`, `teach-windows.ts`, `document-tray.ts`, `window-drag.ts`, `use-desktop-shell.ts`, `map-hover.ts`, `map-target-style.ts`, `click-order.ts`, `front-emphasis.ts`, `objective-display.ts`, `fort-display.ts`, `types.ts` |
 | `lib/engine/` | Rules of war (ground truth) | `turn.ts`, `simultaneous.ts`, `combat.ts` |
-| `lib/gm/` | Orders → proposals, LLM cascade, advisor | `index.ts`, `interpret.ts`, `cascade.ts`, `advisor.ts` |
+| `lib/gm/` | Orders → proposals, unused turn cascade, advisor | `index.ts`, `interpret.ts`, `cascade.ts`, `advisor.ts` |
 | `lib/ai/` | Rule-based Stavka | `stavka.ts` |
 | `lib/campaign/` | Server saves, public JSON | `store.ts`, `resolve-turn.ts`, `public-state.ts` |
 | `lib/redis/` | Upstash REST client, env, test fake | `env.ts`, `client.ts`, `fake-client.ts` |
@@ -134,9 +134,6 @@ sequenceDiagram
   API->>API: withServerSeed
   API->>GM: resolveCampaignTurn → playTurn
   GM->>GM: interpretOrders + mockAiTurn (Stavka)
-  opt LLM configured
-    GM->>GM: fetchGmWithCascade (diplomacy flavour only)
-  end
   GM->>Eng: resolveTurn
   Eng-->>GM: next state + TurnRecord (resolutions may include optional `battle` facts)
   GM-->>API: SaveGame + record
@@ -291,21 +288,23 @@ Grade thresholds (eastern VP captured, Kraków not Russian): Decisive ≥ **7**,
 
 `playTurn` always calls `mockAiTurn` → `stavkaTurn` for Russian **proposals**. Difficulty sets attack thresholds (`STAVKA_THRESHOLD` in `lib/ai/stavka.ts`, unchanged by ADR 023). Planning is seeded from the server campaign seed + turn (same seed replays identically; different seeds vary the opening style and jitter target scores, most on Easy). Depots/objectives keep a garrison, but a lone corps on a non-depot shoulder province (Kielce) may march/attack; a punishable home city (best single-neighbour odds ≥ `PUNISH_ALONE_RATIO` 3.0/2.25/1.60 by difficulty; empty always qualifies) overrides the breach bar (`HOME_WHILE_BREACH`) at `TOKEN_HOME_THRESHOLD` and outranks other targets; lost eastern objectives use the retake bar (`RETAKE_DISCOUNT`/`RETAKE_FLOOR`, Hard 0.85) and reserves stage beside them (`counterattackStaging`); on Easy/Normal a lone shoulder corps never attacks or reserve-marches off a province with threat ≥ 0.9 (Hard keeps the cannot-hold march, subject to `holdsTheFront`); fortification only lands in the threat band 0.95 ≤ threat < `FORTIFY_CEILING` from a province whose garrison has no march/attack order this turn (digging binds the whole garrison), since the fort applies next fortnight.
 
+### Turn path (`lib/gm/index.ts`)
+
+`playTurn` always takes Russian proposals, narration, events, and diplomacy from Stavka (`mockAiTurn` → `stavkaTurn`). It does **not** call `fetchGmWithCascade`, even when `OPENAI_API_KEY` or `LLM_API_KEY` is set (ADR 024). Closing a fortnight therefore does not wait on a model. `/api/turn` still allows 120s because Redis and a cold isolate can be slow; the engine work itself is milliseconds.
+
 ### LLM provider chain (`lib/gm/providers.ts`, `lib/gm/cascade.ts`)
 
-When `OPENAI_API_KEY` and/or `LLM_API_KEY` is set, `fetchGmWithCascade` tries providers in order (ADR 018):
+The cascade remains in the tree for unit tests and any future caller. Live fortnights do not use it. When a key is set, `fetchGmWithCascade` still tries providers in order (ADR 018):
 
 1. OpenAI (`OPENAI_MODEL`, default `gpt-6.1-terra`; `reasoning_effort` from `OPENAI_REASONING_EFFORT`, default `medium`) and strict `json_schema`.
 2. The existing `LLM_*` client (OpenRouter in production), including `planCascade` / `LLM_MODEL_STRONG` inside that provider only.
-3. **Staff simulation** (Stavka only) if neither returns valid JSON.
+3. Failure if neither returns valid JSON.
 
 The first provider gets about half of `GM_BUDGET_MS` so the backup still fits. Failover covers timeout, 429, 5xx, a missing key, an empty body, and unparseable or invalid JSON. Logs name the provider and model.
 
-**Surprising fact (verify in `lib/gm/index.ts`):** even when a provider succeeds, **only up to two diplomacy lines** are taken from the LLM. Russian unit orders, events, and narration still come from Stavka.
-
 ### Advisor and teach coach
 
-`/api/advisor` (`coachCampaign`) and `POST /api/teach/coach` use `llmChatChain` with the same provider order and a strict coach schema on OpenAI. The dispatch is still built in `lib/gm/advisor.ts`. They do not use the turn cascade's strong model.
+`/api/advisor` (`coachCampaign`) and `POST /api/teach/coach` use `llmChatChain` with the same provider order and a strict coach schema on OpenAI. The dispatch is still built in `lib/gm/advisor.ts`. They do not use the turn cascade's strong model. Model keys still matter for the Chief of Staff.
 
 ### LLM Blob logging (`lib/gm/llm-log.ts`)
 
@@ -330,8 +329,8 @@ Engine is **ground truth** for adjudication. AI proposes; `resolveTurn` decides.
 
 ## Known gaps and surprising facts
 
-1. **LLM turn cascade is mostly cosmetic today** — only diplomacy flavour reaches the chronicle; Stavka still moves Russia.
-2. **`measureRejectionRate` in cascade** dry-runs LLM proposals to choose escalation, but those proposals are not used in the live turn.
+1. **Live fortnights do not call the turn cascade** — Stavka writes orders, narration, events, and diplomacy (ADR 024). `fetchGmWithCascade` remains for tests.
+2. **`measureRejectionRate` in cascade** dry-runs LLM proposals to choose escalation; those proposals were never used on the live turn, and the live turn no longer calls the cascade.
 3. **`lib/storage.ts` is not dead code** — `game-app.tsx` still mirrors saves locally; server campaigns are authoritative for adjudication.
 4. **Turn guard rate limit** is per serverless instance, not global.
 5. **In-memory dev store** serializes commits per `gameId` via `runCampaignSerialized`; Redis relies on Lua for parallel safety.
@@ -346,7 +345,7 @@ Engine is **ground truth** for adjudication. AI proposes; `resolveTurn` decides.
 | **Fortnight** | One turn (~two weeks); turn index 0…5 in Gorlice scenario |
 | **Stavka** | Rule-based Russian AI in `lib/ai/stavka.ts` |
 | **GM** | Game master package (`lib/gm/`) — interpret, LLM, advisor |
-| **Cascade** | Fast LLM call, optional strong-model retry (`lib/gm/cascade.ts`) |
+| **Cascade** | Fast LLM call, optional strong-model retry (`lib/gm/cascade.ts`); not on the live turn path |
 | **Tier** | Turn importance score for model routing (`lib/gm/tier.ts`) |
 | **Dispatch** | Advisor briefing blob built from engine previews |
 | **Echelon** | Unit grouping / corps structure (`lib/engine/echelon.ts`) |

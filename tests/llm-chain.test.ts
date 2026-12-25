@@ -240,23 +240,31 @@ describe("provider chain", () => {
 
   it("falls through to the staff simulation when both providers fail", async () => {
     installFetch(() => httpError(500, "down"))
-    const { playTurn } = await import("@/lib/gm")
-    const { record } = await playTurn(createInitialState(), [])
-    expect(record.gmSource).toBe("mock")
-    expect(record.warning).toContain("staff simulation")
-    expect(record.gmDebug).toContain("provider openrouter")
-    expect(record.gmDebug).toContain("HTTP 500")
+    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.debug.provider).toBe("openrouter")
+    expect(result.warning).toContain("HTTP 500")
   })
 
   it("names OpenAI on the staff-simulation debug line when it is the only provider", async () => {
     delete process.env.LLM_API_KEY
     installFetch(() => httpError(503, "unavailable"))
+    const result = await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.debug.provider).toBe("openai")
+    expect(result.debug.model).toBe("gpt-6.1-terra")
+    expect(result.debug.modelEnv).toBe("OPENAI_MODEL")
+  })
+
+  it("closes a fortnight without calling a provider when keys are set", async () => {
+    const calls = installFetch(() => completion(JSON.stringify(TURN)))
     const { playTurn } = await import("@/lib/gm")
     const { record } = await playTurn(createInitialState(), [])
+    expect(calls).toHaveLength(0)
     expect(record.gmSource).toBe("mock")
-    expect(record.gmDebug).toContain("provider openai")
-    expect(record.gmDebug).toContain("gpt-6.1-terra")
-    expect(record.gmDebug).toContain("OPENAI_MODEL")
+    expect(record.warning).toBeUndefined()
   })
 })
 
