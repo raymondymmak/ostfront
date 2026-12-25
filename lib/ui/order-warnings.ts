@@ -69,7 +69,7 @@ export function queuedOrderRiskNotes(map: GameState, order: QueuedOrder): string
   const notes: string[] = []
   const supply = lowSupplyMarchWarning(from)
   if (supply) notes.push(supply)
-  // A frozen stack (ADR 023): say why, and that falling back is the way out.
+  // A frozen stack (ADR 024): say why, and that falling back is the way out.
   if (from.controller === "central" && from.supply < 30 && order.kind === "move") {
     notes.push(
       `${describeSupplyProblem(from)} This fall-back move is allowed; the column will take straggler losses.`,

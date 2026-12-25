@@ -52,7 +52,7 @@ type ValidMove = {
   from: Province
   to: Province
   faction: Faction
-  /** Leaving a below-30 province for a better-supplied one; pays attrition (ADR 023). */
+  /** Leaving a below-30 province for a better-supplied one; pays attrition (ADR 024). */
   fallback: boolean
 }
 
@@ -87,7 +87,7 @@ export function resolveManeuvers(
   rng: Rng,
   attacked: Set<string>,
   reservedUnits: Set<string> = new Set(),
-  /** Fall-back stragglers (ADR 023): populated here, skipped by same-turn refit/morale in `resolveTurn`. */
+  /** Fall-back stragglers (ADR 024): populated here, skipped by same-turn refit/morale in `resolveTurn`. */
   fallbackExhausted: Set<string> = new Set(),
 ): Resolution[] {
   const supplyAtStart = new Map(state.provinces.map((province) => [province.id, province.supply]))
@@ -464,7 +464,7 @@ export function resolveManeuvers(
 
   const bouncedMoves = new Set(bounces.flatMap((bounce) => bounce.moves.map((move) => move.key)))
 
-  // Fall-back attrition (ADR 023): columns leaving a below-30 province for a
+  // Fall-back attrition (ADR 024): columns leaving a below-30 province for a
   // better-supplied one straggle. Bounced columns never marched, so they pay nothing.
   for (const move of acceptedMoves) {
     if (!move.fallback || bouncedMoves.has(move.key)) continue
@@ -634,7 +634,7 @@ function validateMove(state: { provinces: Province[] }, proposal: MoveProposal):
     )
   }
   // Below the march floor a formation may still fall back to a friendly province
-  // with better supply (ADR 023) — dispersal is the way out of a freeze. It pays
+  // with better supply (ADR 024) — dispersal is the way out of a freeze. It pays
   // attrition in resolveManeuvers. Attacks still need supply 30.
   let fallback = false
   if (province.supply < 30) {

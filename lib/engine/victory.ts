@@ -106,7 +106,7 @@ function nextDeadline(
 }
 
 /**
- * Monotonic score bands (ADR 023): every grade occupies a fixed, non-overlapping
+ * Monotonic score bands (ADR 024): every grade occupies a fixed, non-overlapping
  * band, so a defeat can never outscore a draw and a draw never outscores a
  * marginal result. Within a band the score still moves with victory points
  * held, how early the campaign closed, and Central Powers strength lost.
@@ -199,7 +199,7 @@ export type HomeCityWarning = {
 }
 
 /**
- * Home-city warnings (ADR 023): a fallen home city is reported the moment it
+ * Home-city warnings (ADR 024): a fallen home city is reported the moment it
  * matters — not only on the end screen — and a thinly held one is flagged
  * before Russia can take it.
  */

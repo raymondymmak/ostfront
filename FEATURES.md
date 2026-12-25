@@ -43,7 +43,7 @@ Each province has a **garrison supply capacity** (terrain base + depot bonus whe
 
 Trust: teaching resolve does **not** accept client `GameState` for grading. Full campaign **`/api/turn`** loads state from server Redis by `gameId` and accepts only `expectedTurn` and `orders` (server seed, #26).
 
-## Scoring bands, concentration, supply fall-back, and home-city warnings (ADR 023)
+## Scoring bands, concentration, supply fall-back, and home-city warnings (ADR 024)
 
 Scores are monotonic by grade: defeat −400…−101, draw −100…199, marginal 200…399, victory 400…599, decisive 600…899, brilliant 900…1300 (`scoreBreakdown` in `lib/engine/victory.ts`). Within a band: grade base + 10 per VP + 15 per spare fortnight − min(90, CP strength lost ÷ 5). The chronicle closing line prints the breakdown (`describeScore`). A defeat can no longer outscore a draw; an idle draw (−4 in the playtest line) finishes at the bottom of its band.
 

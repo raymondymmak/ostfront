@@ -70,7 +70,7 @@ export function defenderSupplyInProvince(province: Pick<Province, "supply" | "ne
  * Your own depot still issues bulk rations: attacks launched from a depot never
  * march below 72% of that province's network supply, even when the map shows overcrowding.
  * Stavka and the advisor read odds through this helper; live assaults use
- * `assaultSupplyFromProvince` below (ADR 023), so this preview helper is unchanged.
+ * `assaultSupplyFromProvince` below (ADR 024), so this preview helper is unchanged.
  */
 export function attackerSupplyFromProvince(province: Province): number {
   const network = province.networkSupply ?? province.supply
@@ -81,7 +81,7 @@ export function attackerSupplyFromProvince(province: Province): number {
 }
 
 /**
- * Supply a live assault actually marches at (ADR 023): the depot bulk-ration
+ * Supply a live assault actually marches at (ADR 024): the depot bulk-ration
  * floor only covers the garrison the province can feed. Once strength exceeds
  * capacity the floor is scaled by capacity ÷ garrison, so massing extra corps
  * in one depot province no longer marches at full depot rates. Deliberately
@@ -101,7 +101,7 @@ export function assaultSupplyFromProvince(province: Province): number {
 }
 
 /**
- * Concentration discount (ADR 023): fighting strength a single launch province
+ * Concentration discount (ADR 024): fighting strength a single launch province
  * sends into one assault beyond what that province can feed counts at reduced
  * weight. Splitting the same strength across several launch provinces (a
  * pincer) is not discounted, because each prong draws on its own capacity.
@@ -159,7 +159,7 @@ export function supplyCauseTag(province: Province): string {
 }
 
 /**
- * Fall-back attrition (ADR 023): a formation leaving a province below supply 30
+ * Fall-back attrition (ADR 024): a formation leaving a province below supply 30
  * for a better-supplied one straggles. The loss never drops a formation below
  * fighting minimum strength here; morale pays the rest of the bill.
  */

@@ -20,7 +20,7 @@ describe("svg map province hover", () => {
     const targets = legalTargets(game.state, "krakow", [])
     const hoverNote = mapTargetHoverNote(targets)
 
-    // ADR 023: attacks from a below-30 province are blocked and carry the
+    // ADR 024: attacks from a below-30 province are blocked and carry the
     // diagnosed refusal on the enemy target; fall-back moves stay open, so the
     // origin no longer shows a blanket supply card.
     const neighborTip = provinceHoverNote(kielce, hoverNote)

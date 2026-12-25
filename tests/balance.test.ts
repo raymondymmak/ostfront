@@ -61,7 +61,7 @@ describe("balance", () => {
   })
 
   it("lets a prepared converging Gorlice offensive break Lemberg", async () => {
-    // ADR 023: a single-origin stack out of Kraków no longer breaks Lemberg on
+    // ADR 024: a single-origin stack out of Kraków no longer breaks Lemberg on
     // turn 0. The prepared offensive converges from Kraków, Stanislav and
     // Bukovina and leaves the Guard Corps holding Kraków.
     let state = createScenario("gorlice", "normal")
@@ -96,7 +96,7 @@ describe("balance", () => {
   })
 
   it("makes Easy kinder than Hard for a prepared player", async () => {
-    // ADR 023: the crude nearest-battle script stalls against the concentration
+    // ADR 024: the crude nearest-battle script stalls against the concentration
     // discount, so this uses the balance sim's own `sensible` policy — the same
     // one `npm run` balance checks report — which converges and disperses.
     const { sensible } = await import("@/scripts/balance-sim")

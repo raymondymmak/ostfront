@@ -231,7 +231,7 @@ export function resolveTurn(
 
   noteCaptures(state)
 
-  // Home-city warnings land the fortnight the ground changes hands (ADR 023),
+  // Home-city warnings land the fortnight the ground changes hands (ADR 024),
   // not only on the end screen.
   for (const change of controlChanges) {
     if (change.to === "russia" && homeCityWarnings(state).some((w) => w.provinceId === change.provinceId)) {
@@ -352,7 +352,7 @@ export function applyMove(
       `${unit.name} cannot enter ${destination.name}; it is held by ${FACTION_LABEL[destination.controller]}. Attack instead.`,
     )
   }
-  // Fall back (ADR 023): below supply 30 a move to a better-supplied friendly
+  // Fall back (ADR 024): below supply 30 a move to a better-supplied friendly
   // province is allowed and pays straggler attrition; anything else is refused.
   const fallback = province.supply < 30 && destination.supply > province.supply
   if (province.supply < 30 && !fallback) {

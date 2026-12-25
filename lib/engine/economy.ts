@@ -284,7 +284,7 @@ export function reinforceFaction(
   faction: Faction,
   attacked: ReadonlySet<string>,
   /**
-   * Formations that fell back through low supply this fortnight (ADR 023):
+   * Formations that fell back through low supply this fortnight (ADR 024):
    * their straggler attrition is final for the turn — no same-turn refit heal
    * and no morale recovery refunds it.
    */

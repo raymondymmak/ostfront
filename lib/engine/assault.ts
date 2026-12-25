@@ -65,7 +65,7 @@ export function assaultAttackPower(
 }
 
 /**
- * One prong's power with the concentration discount (ADR 023): strength over
+ * One prong's power with the concentration discount (ADR 024): strength over
  * what the launch province can feed counts at CONCENTRATION_EXCESS_WEIGHT.
  * The starved-convergence path above keeps its own worst-prong + target-choke
  * penalty instead — it is already the harsher regime.

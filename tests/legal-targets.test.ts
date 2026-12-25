@@ -41,7 +41,7 @@ describe("legalTargets", () => {
     const province = game.state.provinces.find((item) => item.id === "krakow")!
     province.supply = 20
     const targets = legalTargets(game.state, "krakow", [])
-    // ADR 023: frozen stacks are not stuck — a move to a friendly province with
+    // ADR 024: frozen stacks are not stuck — a move to a friendly province with
     // higher supply is a legal fall-back (attrition applies at resolution).
     expect(targets.attack).toEqual([])
     expect(targets.move).toContain("katowice")
@@ -67,7 +67,7 @@ describe("legalTargets", () => {
       }
       for (const neighborId of province.neighbors) {
         const note = mapProvinceHoverNote(targets, neighborId) ?? ""
-        // A blocked attack neighbour may carry the supply refusal (ADR 023);
+        // A blocked attack neighbour may carry the supply refusal (ADR 024);
         // an open fall-back neighbour may carry order warnings about the
         // origin, but never the below-30 refusal itself.
         if (targets.move.includes(neighborId)) {

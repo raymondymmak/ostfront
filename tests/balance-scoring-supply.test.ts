@@ -27,7 +27,7 @@ function province(state: GameState, id: string) {
   return state.provinces.find((item) => item.id === id)!
 }
 
-describe("monotonic scoring (ADR 023)", () => {
+describe("monotonic scoring (ADR 024)", () => {
   it("never lets a lower grade outscore a higher one", () => {
     for (const captured of [0, 1, 2, 4, 7, 9]) {
       for (const turn of [0, 2, 5]) {
@@ -82,14 +82,14 @@ describe("monotonic scoring (ADR 023)", () => {
   })
 })
 
-describe("concentration discount (ADR 023)", () => {
+describe("concentration discount (ADR 024)", () => {
   it("discounts only the strength above what the launch province can feed", () => {
     expect(concentrationFactor(100, 120)).toBe(1)
     expect(concentrationFactor(200, 120)).toBeCloseTo((120 + 80 * CONCENTRATION_EXCESS_WEIGHT) / 200)
     expect(concentrationFactor(200, 120)).toBeLessThan(1)
   })
 
-  it("makes the turn-0 Kraków all-in unable to take Lemberg on any die", async () => {
+  it("makes the turn-0 Kraków all-in unable to take Lemberg on any die", () => {
     const allInIds = ["g-kra-11", "g-kra-x", "g-kra-grd", "g-kra-art"]
     for (const seed of [19150502, 1000, 424242, 777]) {
       const state = createInitialState("normal")
@@ -97,9 +97,14 @@ describe("concentration discount (ADR 023)", () => {
       const preview = engagementOdds(state, "krakow", "lwow", allInIds)!
       // Best possible roll (1.17) still loses: turn 0 cannot win outright.
       expect(preview.ratio * 1.17).toBeLessThan(1)
-      const played = await playTurn(state, [
-        { type: "attack", from: "krakow", target: "lwow", unitIds: allInIds },
-      ])
+      // Resolve without Stavka: seeded openings can march Lemberg's garrison
+      // out the same fortnight, which is a different board than the preview.
+      const played = resolveTurn(state, {
+        narration: "",
+        proposals: [{ type: "attack", from: "krakow", target: "lwow", units: allInIds }],
+        events: [],
+        diplomacy: [],
+      })
       expect(province(played.state, "lwow").controller).toBe("russia")
     }
   })
@@ -117,7 +122,7 @@ describe("concentration discount (ADR 023)", () => {
   })
 })
 
-describe("supply freeze diagnosis and fall-back (ADR 023)", () => {
+describe("supply freeze diagnosis and fall-back (ADR 024)", () => {
   function frozenLublin(): GameState {
     const state = createInitialState("normal")
     const lublin = province(state, "lublin")
@@ -144,7 +149,9 @@ describe("supply freeze diagnosis and fall-back (ADR 023)", () => {
     expect(kielce.supply).toBeLessThan(50)
 
     const played = await playTurn(state, [{ type: "move", unitId: "g-kra-11", to: "kielce" }])
-    const move = played.record.resolutions.find((item) => item.proposal.type === "move")
+    const move = played.record.resolutions.find(
+      (item) => item.proposal.type === "move" && item.proposal.unit === "g-kra-11",
+    )
     expect(move?.status).toBe("applied")
     expect(move?.summary).toMatch(/Falling back/)
     expect(move?.summary).toMatch(/stragglers cost \d+ strength/)
@@ -175,7 +182,9 @@ describe("supply freeze diagnosis and fall-back (ADR 023)", () => {
     expect(province(state, "kielce").supply).toBeGreaterThanOrEqual(50)
 
     const played = await playTurn(state, [{ type: "move", unitId: "g-kra-11", to: "kielce" }])
-    const move = played.record.resolutions.find((item) => item.proposal.type === "move")
+    const move = played.record.resolutions.find(
+      (item) => item.proposal.type === "move" && item.proposal.unit === "g-kra-11",
+    )
     expect(move?.status).toBe("applied")
     expect(move?.summary).toMatch(/Falling back from supply \d+: stragglers cost 8 strength/)
 
@@ -194,7 +203,9 @@ describe("supply freeze diagnosis and fall-back (ADR 023)", () => {
     const played = await playTurn(state, [
       { type: "attack", from: "lublin", target: "wolyn", unitIds: ["g-kra-11"] },
     ])
-    const attack = played.record.resolutions.find((item) => item.proposal.type === "attack")
+    const attack = played.record.resolutions.find(
+      (item) => item.proposal.type === "attack" && item.proposal.from === "lublin",
+    )
     expect(attack?.status).toBe("rejected")
     expect(attack?.summary).toMatch(/cannot march: supply is \d+ \(need 30\)/)
     expect(attack?.summary).toMatch(/overcrowded/)
@@ -236,7 +247,7 @@ describe("supply freeze diagnosis and fall-back (ADR 023)", () => {
   })
 })
 
-describe("Kraków home-city warnings (ADR 023)", () => {
+describe("Kraków home-city warnings (ADR 024)", () => {
   it("warns during the fortnight Kraków falls, not only at the end", async () => {
     const state = createInitialState("normal")
     state.turn = 2

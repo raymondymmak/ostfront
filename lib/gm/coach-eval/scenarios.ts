@@ -244,7 +244,7 @@ function postBattleSurprise(): CoachEvalFixture {
   const baselineMap = staffMap(baseline)
   const unitIds = centralUnitIds(baselineMap, "krakow")
   const queuedPreview = engagementOdds(baselineMap, "krakow", "kielce", unitIds)
-  // ADR 023 concentration discount lowers the stacked-depot preview (was >4);
+  // ADR 024 concentration discount lowers the stacked-depot preview (was >4);
   // 3+ is still a strong pre-reinforce position for this fixture.
   if (!queuedPreview || queuedPreview.ratio < 3) {
     throw new Error(`expected strong pre-reinforce odds, got ${queuedPreview?.ratio}`)

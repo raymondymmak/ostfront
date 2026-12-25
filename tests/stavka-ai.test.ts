@@ -261,6 +261,10 @@ describe("Stavka counterattacks lost objectives", () => {
       [
         province({
           id: "proskuriv",
+          // Urban feeding capacity (62) covers the 55-strength corps, so this
+          // board still measures Hard's retake bar rather than ADR 024's
+          // single-origin concentration discount.
+          terrain: "urban",
           neighbors: ["lwow"],
           units: [
             unit({ id: "weak", strength: 10, morale: 70 }),
