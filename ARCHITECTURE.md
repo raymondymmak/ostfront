@@ -79,7 +79,7 @@ Province labels are **MapLibre symbol layers**, not HTML markers. WebGL paints d
 
 **Palette tokens** (`app/globals.css`): `--paper`, `--paper-deep`, `--ink`, `--ink-muted`, `--leather`, `--brass`, `--brass-deep` / `--primary` (chrome text ≥4.5:1 on paper); faction `--faction-central` / `--faction-russia` (map paint unchanged). HUD strip (`.table-hud`, `HUD_Z` above `PAPER_DRAG_Z` so the Options dropdown is never covered by a paper drag-handle), Options menu, tray paper-tabs, map-mode/zoom, news/modals, and phone Log sheets share this chrome.
 
-ADR 010 (campaign), ADR 011 (`/teach`), ADR 012 (document tray), ADR 013 (slim HUD Options menu), ADR 023 (playtest UI fixes: click-to-order, tray click, badge/fort consistency, teach difficulty, front emphasis).
+ADR 010 (campaign), ADR 011 (`/teach`), ADR 012 (document tray), ADR 013 (slim HUD Options menu), ADR 026 (playtest UI fixes: click-to-order, tray click, badge/fort consistency, teach difficulty, front emphasis).
 
 ---
 
