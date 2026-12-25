@@ -178,15 +178,16 @@ Same turn guard as turn (body limit, rate, origin/token) **plus** campaign stora
 
 `lib/gm/campaign-coach.ts` `coachCampaign()`:
 
-- Injects **GAME_FACTS** (`lib/gm/advisor-game-facts.ts`: fortnight calendar, legal targets, supply/depot/encirclement risks) plus a **CHRONICLE** slice from `save.log` — not the full `renderSituation` board dump.
+- Injects **GAME_FACTS** (`lib/gm/advisor-game-facts.ts`: fortnight calendar, legal targets, supply/depot/encirclement risks, plus per-question focus — see below) plus a **CHRONICLE** slice from `save.log` — not the full `renderSituation` board dump. The prompt also carries a `LATEST_QUESTION` line so the model answers the player's actual ask first.
+- **Question grounding** (ADR 025): `renderAdvisorGameFacts(map, queued, selected, { latestUserMessage, log })` adds `Question focus:` lines for provinces named in the latest message (`mentionedProvinceIdsForQuestion` — catalog names/aliases ASCII-folded, home objective and selection as fallbacks; garrison strength, supply vs the 30/60 floors, strongest enemy neighbor + its `engagementOdds` threat preview, queued orders touching it), a `Since last turn:` line from the last `TurnRecord` (control changes, battles, rejections), and an `Unguarded Central provinces:` risk line. Threat ratios join `coachAllowedOddsTrimmed` via `questionThreatOddsTrimmed`. The offline rules coach routes the same intents first (`rulesQuestionReply`: safety/empty, supply, specific queued attack, what-changed, objectives) with explicit stances; the strongest-contact fallback fires only for best-axis questions.
 - LLM via provider chain returns harness JSON `{ stance, reply, highlightProvinceId? }` (`lib/gm/advisor-harness.ts`; stances `probe|warn|confirm|brief`). Style gates and LLM retries are removed; misfires are logged; safety scrub blocks filed/prescribed orders and uninvented odds.
-- Returns `{ reply, stance, highlights, source, unavailable, ordersClosed, followUp: null }`. `warn` may set `highlightProvinceId` → `WarMap` `coachHighlightIds`; `[data-testid=advisor-reply]` exposes `data-coach-stance`.
+- Returns `{ reply, stance, highlights, source, unavailable, ordersClosed, followUp: null }`. `warn` may set `highlightProvinceId` → `WarMap` `coachHighlightIds`; `[data-testid=advisor-reply]` exposes `data-coach-stance`. The panel validates stance against the four harness values, persists it in session history, and defaults missing/legacy values to `brief`, so the attribute is never absent (ADR 025).
 
 UI: `previewMarch` / queued orders surface depot and low-supply warnings; `WarMap` carries `data-encirclement-risk` from `lib/ui/encirclement-risk.ts`.
 
 Coach does **not** persist chat on the server (sessionStorage only).
 
-**Offline scenario eval** (`npm run eval:coach`): sixteen engine-grounded fixtures in `lib/gm/coach-eval/`; Layer 1 is **safety-only** (no filed claims, no order prescription, grounded odds). `tests/coach-eval.test.ts` + `tests/advisor-game-facts.test.ts` cover fixtures and facts in CI.
+**Offline scenario eval** (`npm run eval:coach`): twenty-one engine-grounded fixtures in `lib/gm/coach-eval/`; Layer 1 is **safety-only** (no filed claims, no order prescription, grounded odds). `tests/coach-eval.test.ts`, `tests/advisor-game-facts.test.ts`, and `tests/chief-question-grounding.test.ts` cover fixtures, facts, question routing, and stance persistence in CI.
 
 ```mermaid
 flowchart LR

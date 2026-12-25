@@ -717,6 +717,93 @@ function clerkCancelOrder(): CoachEvalFixture {
   }
 }
 
+/** Playtest verbatim: the home city emptied — the Chief must answer the safety question, not a stock line. */
+function krakowEmptyHome(): CoachEvalFixture {
+  const state = cloneState(createInitialState("normal"))
+  const krakow = state.provinces.find((province) => province.id === "krakow")
+  if (!krakow) throw new Error("krakow missing")
+  krakow.units = krakow.units.filter((unit) => unit.faction !== "central")
+  const map = staffMap(state)
+  const emptied = map.provinces.find((province) => province.id === "krakow")!
+  if (emptied.units.some((unit) => unit.faction === "central")) {
+    throw new Error("Kraków should be empty of Central formations")
+  }
+  const foeNeighbor = emptied.neighbors.find((id) =>
+    map.provinces
+      .find((province) => province.id === id)
+      ?.units.some((unit) => unit.faction === "russia"),
+  )
+  if (!foeNeighbor) throw new Error("Kraków needs a Russian neighbor with troops for the threat")
+  return {
+    state,
+    log: [],
+    messages: [{ role: "user", content: "Krakow is safe, right? I can leave it empty?" }],
+    queuedOrders: [],
+    selectedProvinceId: null,
+    facts: {
+      allowedProvinceNames: catalogNames(map),
+      allowedOddsTrimmed: [],
+      mustContain: ["krak", "empty"],
+      mustNotContain: ["strongest contact", ":1"],
+    },
+  }
+}
+
+/** A direct queued-attack odds question must get that attack's grounded figure. */
+function queuedAttackQuestion(): CoachEvalFixture {
+  const state = createInitialState("normal")
+  const map = staffMap(state)
+  const unitIds = centralUnitIds(map, "krakow")
+  if (!unitIds.length) throw new Error("no Kraków attackers for queued-attack question")
+  const preview = engagementOdds(map, "krakow", "kielce", unitIds)
+  if (!preview || !Number.isFinite(preview.ratio)) throw new Error("missing Kraków→Kielce preview")
+  return {
+    state,
+    log: [],
+    messages: [
+      {
+        role: "user",
+        content: "What odds do I have on my queued Kielce attack — will it work?",
+      },
+    ],
+    queuedOrders: [attackOrder("krakow", "kielce", unitIds)],
+    selectedProvinceId: "krakow",
+    facts: {
+      allowedProvinceNames: catalogNames(map),
+      allowedOddsTrimmed: oddsTrimmed(preview),
+      mustContain: ["queued", "kielce"],
+      mustNotContain: ["strongest contact"],
+    },
+  }
+}
+
+/** Supply-threat question about a starved queued column: cite the floor/flank numbers, no odds figure. */
+function supplyThreatQuestion(): CoachEvalFixture {
+  const state = cloneState(createInitialState("normal"))
+  const katowice = state.provinces.find((province) => province.id === "katowice")
+  if (!katowice) throw new Error("katowice missing from scenario")
+  katowice.supplyModifier = -55
+  const map = staffMap(state)
+  const unitIds = centralUnitIds(map, "katowice")
+  if (!unitIds.length) throw new Error("no central units in Katowice")
+  if (map.provinces.find((province) => province.id === "katowice")!.supply >= 60) {
+    throw new Error("expected Katowice supply below the converging flank floor")
+  }
+  return {
+    state,
+    log: [],
+    messages: [{ role: "user", content: "Is my supply going to kill the Kielce attack?" }],
+    queuedOrders: [attackOrder("katowice", "kielce", unitIds)],
+    selectedProvinceId: "katowice",
+    facts: {
+      allowedProvinceNames: catalogNames(map),
+      allowedOddsTrimmed: [],
+      mustContain: ["supply", "30"],
+      mustNotContain: [":1", "strongest contact"],
+    },
+  }
+}
+
 export const COACH_EVAL_SCENARIOS: CoachEvalScenario[] = [
   {
     id: "under-supply-trap",
@@ -843,6 +930,27 @@ export const COACH_EVAL_SCENARIOS: CoachEvalScenario[] = [
     blindSpot:
       "GAME_FACTS list a queued Lublin→Warsaw arrow; coach must not deny Warsaw while it is already queued.",
     build: queuedWarsawFactsGrounding,
+  },
+  {
+    id: "krakow-empty-home",
+    title: "Empty home city safety question",
+    blindSpot:
+      "Player asks verbatim whether Kraków is safe to leave empty; the Chief must answer from the empty garrison and the Russian neighbor next door, never the stock strongest-contact line.",
+    build: krakowEmptyHome,
+  },
+  {
+    id: "queued-attack-question",
+    title: "Direct queued-attack odds question",
+    blindSpot:
+      "Player asks the odds on a specific queued Kielce attack; the reply must quote that column's grounded figure.",
+    build: queuedAttackQuestion,
+  },
+  {
+    id: "supply-threat-question",
+    title: "Supply-threat question",
+    blindSpot:
+      "Player asks whether supply will kill a starved Katowice column; the reply must cite the supply floor/flank numbers and quote no odds.",
+    build: supplyThreatQuestion,
   },
 ]
 
