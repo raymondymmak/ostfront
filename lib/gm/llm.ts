@@ -1,4 +1,3 @@
-import { childUnits, echelonOf, independentFormations } from "@/lib/engine/echelon"
 import { sanitizeGmText, type GmContentState } from "@/lib/gm/debug"
 import {
   scheduleLlmResponseLog,
@@ -16,23 +15,25 @@ import {
   type LlmTarget,
   type LlmWire,
 } from "@/lib/gm/providers"
-import { GMTurnSchema, GM_JSON_SCHEMA, OPENAI_GM_JSON_SCHEMA } from "@/lib/schema"
-import type { GameState, GMTurn, PlayerOrder } from "@/lib/types"
+import {
+  NARRATIVE_JSON_SCHEMA,
+  OPENAI_NARRATIVE_JSON_SCHEMA,
+  TurnNarrativeSchema,
+} from "@/lib/schema"
+import type { GameState, GMTurn, Proposal, TurnNarrative, TurnRecord } from "@/lib/types"
 
-const SYSTEM = `You are the Russian staff for the Gorlice–Tarnów offensive, from 2 May 1915 through the fortnight of 11 July. The map state is authoritative. You narrate and propose. A deterministic engine accepts or rejects every proposal. You do not roll dice and you do not describe results.
+const SYSTEM = `You write the chronicle for the Gorlice–Tarnów offensive, from 2 May 1915 through the fortnight of 11 July. Stavka has already locked Russian orders. The engine has already resolved the fortnight. You do not propose moves, attacks, fortify, recruit, or events. You do not roll dice. You do not invent losses, odds, supply, or control changes.
 
-The human player commands the Central Powers: Mackensen's German 11th Army and the Austro-Hungarian 4th Army on the Dunajec, with holding forces in East Prussia, Silesia and the Carpathians. You are Stavka. You command Russia and the friction of the war: events, small supply or unrest shocks, and diplomacy. On 2 May Radko Dimitriev's 3rd Army holds Lemberg, Russian since September 1914. Przemyśl lies inside the Kraków province and is not a separate state. You are not shown the Central Powers' orders. Do not guess them. Do not propose move, attack, or fortify actions for Central Powers formations. The engine inserts the player's orders itself, and both sides are resolved from the same opening map. You may propose Russian moves, attacks, and fortify actions, plus modify proposals.
-
-Respect these limits so the engine does not reject you:
-- move: {"type":"move","unit":"<unit id>","to":"<province id>"} only along neighbors, only into a province Russia controls, only if that unit's current province has supply >= 30.
-- attack: {"type":"attack","from":"<province id>","target":"<province id>","units":["<unit id>"]} from and target are neighbors, target is not Russian-controlled, every unit is in from, supply at from >= 30.
-- fortify: {"type":"fortify","province":"<province id>"} only where Russia has a unit, supply >= 40, fort+pending < 3, and treasury has >= 2 IP; takes effect next fortnight and ties up the garrison.
-- modify: {"type":"modify","province":"<province id>","field":"unrest"|"supply","delta":<number>,"reason":"<short>"} Delta must be between -20 and 20.
-- events: partisans, strike, epidemic, or breakthrough, each with a real province id.
-Use only ids from the state digest. narration is two short paragraphs, present tense, staff-college prose, about intentions. diplomacy is zero to two short sentences. Return one JSON object and no markdown.
+The human player commands the Central Powers. You write staff-college prose grounded only in the facts below: Stavka's orders, the engine resolutions, battles, events, control changes, and logistics. narration is two short paragraphs, past tense, about what happened. diplomacy is zero to two short sentences. press is zero to three short lines, one per resolved event when events exist, otherwise colour that does not contradict the record. Return one JSON object and no markdown.
 
 JSON schema for your reply (follow exactly):
-${JSON.stringify(GM_JSON_SCHEMA)}`
+${JSON.stringify(NARRATIVE_JSON_SCHEMA)}`
+
+export type NarrativeContext = {
+  opening: GameState
+  staff: GMTurn
+  record: TurnRecord
+}
 
 /** Room for the JSON after a short reasoning pass. The call is still aborted by LLM_TIMEOUT_MS. */
 const GM_MAX_TOKENS = 4_000
@@ -63,7 +64,7 @@ export type LlmFailure = {
 export type LlmCallResult =
   | {
       ok: true
-      turn: GMTurn
+      narrative: TurnNarrative
       latencyMs: number
       zodIssueCount: 0
     }
@@ -107,7 +108,7 @@ export function llmConfigured(): boolean {
 
 export { resolveProviderChain } from "@/lib/gm/providers"
 
-/** Direct `llmAiTurn` callers (and the OpenRouter slot) keep the existing `LLM_*` endpoint. */
+/** Direct `llmNarrativeTurn` callers (and the OpenRouter slot) keep the existing `LLM_*` endpoint. */
 function legacyOpenRouterTarget(): LlmTarget | null {
   const key = process.env.LLM_API_KEY?.trim()
   if (!key) return null
@@ -126,9 +127,8 @@ function chatTarget(explicit?: LlmTarget): LlmTarget | null {
   return legacyOpenRouterTarget()
 }
 
-export async function llmAiTurn(
-  state: GameState,
-  orders: PlayerOrder[],
+export async function llmNarrativeTurn(
+  context: NarrativeContext,
   options: { model: string; timeoutMs: number; budgetDeadline?: number; target?: LlmTarget },
 ): Promise<LlmCallResult> {
   const target = options.target ?? legacyOpenRouterTarget()
@@ -143,21 +143,15 @@ export async function llmAiTurn(
     })
   }
 
-  void orders
-  const user = [
-    digest(state),
-    "",
-    "The Central Powers' orders are not included. Lock Russian orders from this map alone.",
-  ].join("\n")
-
+  const user = narrativeBrief(context)
   const started = Date.now()
   const budgetDeadline = options.budgetDeadline ?? started + Math.max(1, options.timeoutMs)
   const log: AttemptLog = {
     kind: "turn",
     provider: target.provider,
     model: options.model,
-    gameTurn: state.turn,
-    gameDate: state.date,
+    gameTurn: context.opening.turn,
+    gameDate: context.opening.date,
     attempt: 0,
   }
   const run = () =>
@@ -167,18 +161,21 @@ export async function llmAiTurn(
       user,
       callWindow(budgetDeadline, options.timeoutMs),
       log,
-      { name: "gm_turn", schema: target.wire === "openai" ? OPENAI_GM_JSON_SCHEMA : GM_JSON_SCHEMA },
+      {
+        name: "turn_narrative",
+        schema: target.wire === "openai" ? OPENAI_NARRATIVE_JSON_SCHEMA : NARRATIVE_JSON_SCHEMA,
+      },
     )
 
   try {
-    const turn = await run()
-    return { ok: true, turn, latencyMs: Date.now() - started, zodIssueCount: 0 }
+    const narrative = await run()
+    return { ok: true, narrative, latencyMs: Date.now() - started, zodIssueCount: 0 }
   } catch (error) {
     const remaining = budgetDeadline - Date.now()
     if (isRetryableModelError(error) && remaining >= JSON_RETRY_MIN_REMAINING_MS) {
       try {
-        const turn = await run()
-        return { ok: true, turn, latencyMs: Date.now() - started, zodIssueCount: 0 }
+        const narrative = await run()
+        return { ok: true, narrative, latencyMs: Date.now() - started, zodIssueCount: 0 }
       } catch (retryError) {
         return classifyLlmError(retryError, Date.now() - started)
       }
@@ -202,7 +199,7 @@ async function completeWithFormatFallback(
   timeoutMs: number,
   log: AttemptLog,
   jsonSchema: JsonSchemaSpec,
-): Promise<GMTurn> {
+): Promise<TurnNarrative> {
   const deadline = Date.now() + timeoutMs
   const left = () => Math.max(1, deadline - Date.now())
   if (target.wire === "openai") {
@@ -310,7 +307,7 @@ async function complete(
   timeoutMs: number,
   log: AttemptLog,
   send: SendOptions,
-): Promise<GMTurn> {
+): Promise<TurnNarrative> {
   const attempt = ++log.attempt
   const ctx: AttemptLog = { ...log, attempt }
   let sent: SentChat
@@ -361,7 +358,7 @@ async function complete(
     throw new LlmZodError(extracted.error, 1, meta)
   }
 
-  const result = GMTurnSchema.safeParse(stripNullFields(extracted.value))
+  const result = TurnNarrativeSchema.safeParse(stripNullFields(extracted.value))
   if (!result.success) {
     const message = `LLM JSON failed validation: ${result.error.issues
       .map((issue) => issue.message)
@@ -1216,31 +1213,66 @@ function isReasoningUnsupported(error: unknown): boolean {
   return text.includes("reasoning") || text.includes("thinking")
 }
 
-function digest(state: GameState): string {
-  const lines = state.provinces.map((province) => {
-    const units = independentFormations(province.units)
-      .map((unit) => {
-        const children = childUnits(province.units, unit.id)
-        const nested = children.length ? `, under it: ${children.map((child) => child.id).join(",")}` : ""
-        return `${unit.id} (${unit.name}, ${echelonOf(unit)}, ${unit.kind}, ${unit.faction}, str ${unit.strength}, mor ${unit.morale}${nested})`
-      })
-      .join("; ")
-    return [
-      province.id,
-      province.name,
-      province.terrain,
-      `owner ${province.owner}`,
-      `ctrl ${province.controller}`,
-      `sup ${province.supply}`,
-      `unr ${province.unrest}`,
-      `fort ${province.fort}`,
-      province.depot ? `depot ${province.depot}` : "",
-      `neigh ${province.neighbors.join(",")}`,
-      `rail ${province.rail.join(",") || "-"}`,
-      `units ${units || "none"}`,
-    ]
-      .filter(Boolean)
-      .join(" | ")
-  })
-  return [`Date: ${state.date}`, `Turn index: ${state.turn}`, ...lines].join("\n")
+function narrativeBrief(context: NarrativeContext): string {
+  const { opening, staff, record } = context
+  const stavka = staff.proposals.map(formatProposal).join("\n") || "none"
+  const resolutions =
+    record.resolutions.map((item) => `${item.status}: ${item.summary}`).join("\n") || "none"
+  const battles = record.resolutions
+    .filter((item) => item.battle)
+    .map((item) => {
+      const battle = item.battle!
+      return `${item.summary} | attacker ${battle.attacker} defender ${battle.defender} ratio ${battle.ratio.toFixed(2)} roll ${battle.roll} losses ${battle.attackerLoss}/${battle.defenderLoss} won ${battle.attackerWon}`
+    })
+    .join("\n") || "none"
+  const events =
+    record.events.map((item) => `${item.status}: ${item.summary}`).join("\n") || "none"
+  const control =
+    record.controlChanges
+      .map((change) => `${change.name} (${change.provinceId}) ${change.from} → ${change.to}`)
+      .join("\n") || "none"
+  const logistics = record.logistics.join("\n") || "none"
+  return [
+    `Date: ${opening.date}`,
+    `Turn index: ${opening.turn}`,
+    "",
+    "Stavka orders (already locked):",
+    stavka,
+    "",
+    "Engine resolutions:",
+    resolutions,
+    "",
+    "Battles:",
+    battles,
+    "",
+    "Events:",
+    events,
+    "",
+    "Control changes:",
+    control,
+    "",
+    "Logistics:",
+    logistics,
+    "",
+    "Canned Stavka chronicle (fallback only; rewrite from the facts above):",
+    staff.narration,
+    staff.diplomacy.join(" "),
+  ].join("\n")
+}
+
+function formatProposal(proposal: Proposal): string {
+  switch (proposal.type) {
+    case "move":
+      return `move ${proposal.unit} → ${proposal.to}`
+    case "attack":
+      return `attack ${proposal.from} → ${proposal.target} (${proposal.units.join(",")})`
+    case "fortify":
+      return `fortify ${proposal.province}`
+    case "modify":
+      return `modify ${proposal.province} ${proposal.field} ${proposal.delta}`
+    case "recruit":
+      return `recruit ${proposal.faction} ${proposal.kind} at ${proposal.province}`
+    case "cancelRecruit":
+      return `cancel recruit ${proposal.id}`
+  }
 }

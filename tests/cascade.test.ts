@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createInitialState } from "@/lib/data/scenario"
+import { resolveTurn } from "@/lib/engine/turn"
 import {
+  buildStaffTurn,
   planCascade,
   shouldEscalateOnRejections,
 } from "@/lib/gm/cascade"
 import { formatGmDebug } from "@/lib/gm/debug"
 import { classifyLlmError, resolveLlmModels, type LlmFailure } from "@/lib/gm/llm"
+import { mockAiTurn } from "@/lib/gm/mock"
 import type { PlayerOrder } from "@/lib/types"
 
 function failed(partial: Partial<LlmFailure> & Pick<LlmFailure, "kind" | "latencyMs" | "abortReason">): LlmFailure {
@@ -16,6 +19,19 @@ function failed(partial: Partial<LlmFailure> & Pick<LlmFailure, "kind" | "latenc
     content: partial.kind === "empty" ? "empty" : partial.kind === "zod" ? "present" : "n/a",
     ...partial,
   }
+}
+
+const NARRATIVE = {
+  narration: "Stavka's orders were carried out. The front held.",
+  diplomacy: ["Quiet."],
+  press: [] as string[],
+}
+
+function narrativeInput(state = createInitialState(), orders: PlayerOrder[] = []) {
+  const staff = mockAiTurn(state, orders)
+  const gm = buildStaffTurn(state, staff, { proposals: [], notes: [] })
+  const { record } = resolveTurn(structuredClone(state), gm)
+  return { opening: state, orders, staff, record }
 }
 
 describe("cascade planning", () => {
@@ -80,25 +96,19 @@ describe("fetchGmWithCascade", () => {
 
   it("does not call the model twice when the first reply is valid", async () => {
     const llm = await import("@/lib/gm/llm")
-    const spy = vi.spyOn(llm, "llmAiTurn").mockResolvedValue({
+    const spy = vi.spyOn(llm, "llmNarrativeTurn").mockResolvedValue({
       ok: true,
-      turn: {
-        narration: "Staff notes.",
-        proposals: [],
-        events: [],
-        diplomacy: [],
-      },
+      narrative: NARRATIVE,
       latencyMs: 12,
       zodIssueCount: 0,
     })
 
     const { fetchGmWithCascade } = await import("@/lib/gm/cascade")
-    const state = createInitialState()
-    const result = await fetchGmWithCascade(state, [], { proposals: [], notes: [] })
+    const result = await fetchGmWithCascade(narrativeInput())
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.warning).toBeUndefined()
     expect(spy).toHaveBeenCalledTimes(1)
-    expect(spy.mock.calls[0]?.[2]).toMatchObject({ timeoutMs: 45_000 })
+    expect(spy.mock.calls[0]?.[1]).toMatchObject({ timeoutMs: 45_000 })
     spy.mockRestore()
   })
 
@@ -110,15 +120,15 @@ describe("fetchGmWithCascade", () => {
       process.env.LLM_TIMEOUT_MS = "50000"
       process.env.GM_BUDGET_MS = "90000"
       const llm = await import("@/lib/gm/llm")
-      const spy = vi.spyOn(llm, "llmAiTurn").mockResolvedValue({
+      const spy = vi.spyOn(llm, "llmNarrativeTurn").mockResolvedValue({
         ok: true,
-        turn: { narration: "Staff notes.", proposals: [], events: [], diplomacy: [] },
+        narrative: NARRATIVE,
         latencyMs: 12,
         zodIssueCount: 0,
       })
       const { fetchGmWithCascade } = await import("@/lib/gm/cascade")
-      await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
-      expect(spy.mock.calls[0]?.[2]).toMatchObject({ model: "cheap-model", timeoutMs: 45_000 })
+      await fetchGmWithCascade(narrativeInput())
+      expect(spy.mock.calls[0]?.[1]).toMatchObject({ model: "cheap-model", timeoutMs: 45_000 })
       expect(spy).toHaveBeenCalledTimes(1)
       spy.mockRestore()
     } finally {
@@ -130,21 +140,21 @@ describe("fetchGmWithCascade", () => {
     process.env.LLM_TIMEOUT_MS = "8000"
     process.env.GM_BUDGET_MS = "20000"
     const llm = await import("@/lib/gm/llm")
-    const spy = vi.spyOn(llm, "llmAiTurn").mockResolvedValue({
+    const spy = vi.spyOn(llm, "llmNarrativeTurn").mockResolvedValue({
       ok: true,
-      turn: { narration: "Staff notes.", proposals: [], events: [], diplomacy: [] },
+      narrative: NARRATIVE,
       latencyMs: 12,
       zodIssueCount: 0,
     })
     const { fetchGmWithCascade } = await import("@/lib/gm/cascade")
-    await fetchGmWithCascade(createInitialState(), [], { proposals: [], notes: [] })
-    expect(spy.mock.calls[0]?.[2]).toMatchObject({ timeoutMs: 8_000 })
+    await fetchGmWithCascade(narrativeInput())
+    expect(spy.mock.calls[0]?.[1]).toMatchObject({ timeoutMs: 8_000 })
     spy.mockRestore()
   })
 
   it("names a timeout on the LLM path and keeps the staff-simulation fallback", async () => {
     const llm = await import("@/lib/gm/llm")
-    vi.spyOn(llm, "llmAiTurn").mockResolvedValue(
+    vi.spyOn(llm, "llmNarrativeTurn").mockResolvedValue(
       failed({
         kind: "timeout",
         latencyMs: 14002,
@@ -155,7 +165,7 @@ describe("fetchGmWithCascade", () => {
     const { record } = await playTurn(createInitialState(), [])
     expect(record.gmSource).toBe("mock")
     expect(record.warning).toBe(
-      "The game master could not be reached (timeout). The staff simulation took the turn.",
+      "The game master could not be reached (timeout). Stavka's chronicle text was kept.",
     )
     expect(record.gmDebug).toBe(
       "debug: path llm · abort: The operation was aborted due to timeout · 14002ms · model cheap-model (LLM_MODEL) · provider openrouter · http none · content n/a · fallback staff simulation",
@@ -164,7 +174,7 @@ describe("fetchGmWithCascade", () => {
 
   it("records the HTTP status and an empty body without the response payload", async () => {
     const llm = await import("@/lib/gm/llm")
-    vi.spyOn(llm, "llmAiTurn").mockResolvedValue(
+    vi.spyOn(llm, "llmNarrativeTurn").mockResolvedValue(
       failed({
         kind: "http",
         latencyMs: 420,
@@ -177,7 +187,7 @@ describe("fetchGmWithCascade", () => {
     const { playTurn } = await import("@/lib/gm")
     const { record } = await playTurn(createInitialState(), [])
     expect(record.warning).toBe(
-      "The game master could not be reached (HTTP 502). The staff simulation took the turn.",
+      "The game master could not be reached (HTTP 502). Stavka's chronicle text was kept.",
     )
     expect(record.gmDebug).toContain("path llm")
     expect(record.gmDebug).toContain("http 502")
@@ -190,7 +200,7 @@ describe("fetchGmWithCascade", () => {
 
   it("marks null content as empty", async () => {
     const llm = await import("@/lib/gm/llm")
-    vi.spyOn(llm, "llmAiTurn").mockResolvedValue(
+    vi.spyOn(llm, "llmNarrativeTurn").mockResolvedValue(
       failed({
         kind: "empty",
         latencyMs: 800,
@@ -201,7 +211,7 @@ describe("fetchGmWithCascade", () => {
     const { playTurn } = await import("@/lib/gm")
     const { record } = await playTurn(createInitialState(), [])
     expect(record.warning).toBe(
-      "The game master could not be reached (empty response). The staff simulation took the turn.",
+      "The game master could not be reached (empty response). Stavka's chronicle text was kept.",
     )
     expect(record.gmDebug).toContain("content empty")
     expect(record.gmDebug).toContain("800ms")
@@ -211,7 +221,7 @@ describe("fetchGmWithCascade", () => {
   it("labels a failed strong-model retry as the cascade path", async () => {
     process.env.LLM_MODEL_STRONG = "strong-model"
     const llm = await import("@/lib/gm/llm")
-    vi.spyOn(llm, "llmAiTurn")
+    vi.spyOn(llm, "llmNarrativeTurn")
       .mockResolvedValueOnce(
         failed({
           kind: "zod",
@@ -231,26 +241,38 @@ describe("fetchGmWithCascade", () => {
     const { playTurn } = await import("@/lib/gm")
     const { record } = await playTurn(createInitialState(), [])
     expect(record.warning).toBe(
-      "Game master could not produce valid JSON. The staff simulation took the turn.",
+      "Game master could not produce valid JSON. Stavka's chronicle text was kept.",
     )
     expect(record.gmDebug).toBe(
       "debug: path cascade · abort: The operation was aborted due to timeout (after zod) · 10100ms · model strong-model (LLM_MODEL_STRONG) · provider openrouter · http none · content n/a · fallback staff simulation",
     )
   })
 
-  it("leaves the chronicle quiet when the model answers", async () => {
+  it("writes LLM chronicle text after Stavka orders resolve", async () => {
     const llm = await import("@/lib/gm/llm")
-    vi.spyOn(llm, "llmAiTurn").mockResolvedValue({
+    const spy = vi.spyOn(llm, "llmNarrativeTurn").mockResolvedValue({
       ok: true,
-      turn: { narration: "Staff notes.", proposals: [], events: [], diplomacy: [] },
+      narrative: NARRATIVE,
       latencyMs: 30,
       zodIssueCount: 0,
     })
     const { playTurn } = await import("@/lib/gm")
-    const { record } = await playTurn(createInitialState(), [])
-    expect(record.gmSource).toBe("llm")
-    expect(record.warning).toBeUndefined()
-    expect(record.gmDebug).toBeUndefined()
+    const state = createInitialState()
+    const canned = await playTurn(structuredClone(state), [])
+    spy.mockClear()
+    process.env.LLM_API_KEY = "test-key"
+    const played = await playTurn(structuredClone(state), [])
+    expect(spy).toHaveBeenCalledTimes(1)
+    const context = spy.mock.calls[0]?.[0]
+    expect(context?.staff.proposals).toEqual(mockAiTurn(state, []).proposals)
+    expect(context?.record.resolutions).toEqual(canned.record.resolutions)
+    expect(played.record.gmSource).toBe("llm")
+    expect(played.record.narration).toBe(NARRATIVE.narration)
+    expect(played.record.diplomacy).toEqual(["Quiet."])
+    expect(played.record.resolutions).toEqual(canned.record.resolutions)
+    expect(played.record.warning).toBeUndefined()
+    expect(played.record.gmDebug).toBeUndefined()
+    spy.mockRestore()
   })
 })
 

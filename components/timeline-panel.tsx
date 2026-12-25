@@ -57,7 +57,14 @@ export function TimelinePanel({
     <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
       <h2 className="font-display text-lg leading-none">Chronicle</h2>
       {record && (
-        <Badge variant="outline">
+        <Badge
+          variant="outline"
+          title={
+            record.gmSource === "llm"
+              ? "Stavka orders; Game master chronicle"
+              : "Stavka orders and chronicle"
+          }
+        >
           {record.gmSource === "llm" ? "Game master" : "Staff simulation"}
         </Badge>
       )}
@@ -82,7 +89,15 @@ export function TimelinePanel({
         <ScrollArea className="min-h-0 flex-1" viewportRef={entryRef} viewportClassName="overscroll-contain">
           <article className="flex flex-col gap-3 p-3 text-sm">
             {drawerRecord ? (
-              <Badge variant="outline" className="w-fit text-[10px]">
+              <Badge
+                variant="outline"
+                className="w-fit text-[10px]"
+                title={
+                  drawerRecord.gmSource === "llm"
+                    ? "Stavka orders; Game master chronicle"
+                    : "Stavka orders and chronicle"
+                }
+              >
                 {drawerRecord.gmSource === "llm" ? "Game master" : "Staff simulation"}
               </Badge>
             ) : null}

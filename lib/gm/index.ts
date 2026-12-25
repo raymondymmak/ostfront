@@ -8,45 +8,69 @@ import { mockAiTurn } from "@/lib/gm/mock"
 import type {
   GameState,
   PlayerOrder,
+  TurnNarrative,
   TurnRecord,
 } from "@/lib/types"
 
+/**
+ * Close a fortnight: Stavka locks Russian orders, the engine resolves, then
+ * a model may rewrite chronicle text from those facts. Moves never wait on
+ * the model. Timeout, failure, or no key keeps Stavka's canned text.
+ */
 export async function playTurn(
   state: GameState,
   orders: PlayerOrder[],
 ): Promise<{ state: GameState; record: TurnRecord }> {
   const rebound = rebindState(state)
   const interpreted = interpretOrders(rebound, orders)
-  let source: "mock" | "llm" = "mock"
-  let warning: string | undefined
-  let gmDebug: string | undefined
-
   const staff = mockAiTurn(rebound, orders)
-  let gm
-  if (!llmConfigured()) {
-    gm = buildStaffTurn(rebound, staff, interpreted)
-  } else {
-    const fetched = await fetchGmWithCascade(rebound, orders, interpreted)
-    if (fetched.ok) {
-      source = "llm"
-      const flavour = fetched.turn.diplomacy.map((line) => line.trim()).filter(Boolean).slice(0, 2)
-      gm = buildStaffTurn(
-        rebound,
-        { ...staff, diplomacy: flavour.length ? flavour : staff.diplomacy },
-        interpreted,
-      )
-      warning = fetched.warning
-    } else {
-      warning = `${fetched.warning} The staff simulation took the turn.`
-      gmDebug = formatGmDebug(fetched.debug)
-      gm = buildStaffTurn(rebound, staff, interpreted)
+  const gm = buildStaffTurn(rebound, staff, interpreted)
+  const resolved = resolveTurn(rebound, gm, {
+    notes: interpreted.notes,
+    gmSource: "mock",
+  })
+
+  if (!llmConfigured()) return resolved
+
+  const fetched = await fetchGmWithCascade({
+    opening: rebound,
+    orders,
+    staff,
+    record: resolved.record,
+  })
+  if (fetched.ok) {
+    return {
+      state: resolved.state,
+      record: applyNarrative(resolved.record, fetched.narrative, fetched.warning),
     }
   }
 
-  return resolveTurn(rebound, gm, {
-    notes: interpreted.notes,
-    gmSource: source,
+  return {
+    state: resolved.state,
+    record: {
+      ...resolved.record,
+      warning: `${fetched.warning} Stavka's chronicle text was kept.`,
+      gmDebug: formatGmDebug(fetched.debug),
+    },
+  }
+}
+
+function applyNarrative(
+  record: TurnRecord,
+  narrative: TurnNarrative,
+  warning?: string,
+): TurnRecord {
+  const narration = narrative.narration.trim() || record.narration
+  const diplomacy = narrative.diplomacy.map((line) => line.trim()).filter(Boolean).slice(0, 2)
+  const press = narrative.press.map((line) => line.trim()).filter(Boolean)
+  return {
+    ...record,
+    narration,
+    diplomacy: diplomacy.length ? diplomacy : record.diplomacy,
+    events: record.events.map((item, index) =>
+      press[index] ? { ...item, summary: press[index]! } : item,
+    ),
+    gmSource: "llm",
     warning,
-    gmDebug,
-  })
+  }
 }

@@ -150,6 +150,13 @@ export type GMTurn = {
   diplomacy: string[]
 }
 
+/** Chronicle text written after Stavka and the engine have already closed the fortnight. */
+export type TurnNarrative = {
+  narration: string
+  diplomacy: string[]
+  press: string[]
+}
+
 export type PlayerOrder =
   | { type: "move"; unitId: string; to: string }
   | { type: "attack"; from: string; target: string; unitIds: string[] }

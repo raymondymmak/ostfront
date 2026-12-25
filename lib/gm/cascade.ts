@@ -1,7 +1,13 @@
 import { findUnit, resolveTurn } from "@/lib/engine/turn"
 import type { InterpretedOrders } from "@/lib/gm/interpret"
 import type { GmDebug, GmModelEnv } from "@/lib/gm/debug"
-import { llmAiTurn, resolveLlmModels, type LlmFailure, type LlmModels } from "@/lib/gm/llm"
+import {
+  llmNarrativeTurn,
+  resolveLlmModels,
+  type LlmFailure,
+  type LlmModels,
+  type NarrativeContext,
+} from "@/lib/gm/llm"
 import { resolveProviderChain, targetFromProvider, type LlmProvider } from "@/lib/gm/providers"
 import { logGmCall } from "@/lib/gm/route-log"
 import { scoreTurn, type TurnTier } from "@/lib/gm/tier"
@@ -11,7 +17,12 @@ import type {
   GMTurn,
   PlayerOrder,
   Proposal,
+  TurnNarrative,
 } from "@/lib/types"
+
+export type NarrativeCascadeInput = NarrativeContext & {
+  orders: PlayerOrder[]
+}
 
 export const REJECTION_ESCALATION_RATE = 0.3
 
@@ -41,13 +52,11 @@ export function planCascade(
 }
 
 export type CascadeOutcome =
-  | { ok: true; turn: GMTurn; warning?: string }
+  | { ok: true; narrative: TurnNarrative; warning?: string }
   | { ok: false; warning: string; debug: GmDebug }
 
 export async function fetchGmWithCascade(
-  state: GameState,
-  orders: PlayerOrder[],
-  interpreted: InterpretedOrders,
+  input: NarrativeCascadeInput,
 ): Promise<CascadeOutcome> {
   const providers = resolveProviderChain()
   const callCap = resolveLlmTimeoutMs()
@@ -61,9 +70,7 @@ export async function fetchGmWithCascade(
     const slice = another ? Math.floor(remaining / 2) : remaining
     const providerDeadline = Date.now() + slice
     const outcome = await fetchProviderCascade(
-      state,
-      orders,
-      interpreted,
+      input,
       provider,
       providerDeadline,
       callCap,
@@ -92,20 +99,18 @@ export async function fetchGmWithCascade(
 }
 
 async function fetchProviderCascade(
-  state: GameState,
-  orders: PlayerOrder[],
-  interpreted: InterpretedOrders,
+  input: NarrativeCascadeInput,
   provider: LlmProvider,
   deadline: number,
   callCap: number,
 ): Promise<CascadeOutcome> {
   const models: LlmModels = { cheap: provider.model, strong: provider.strongModel }
-  const plan = planCascade(state, orders, models)
+  const plan = planCascade(input.opening, input.orders, models)
   const target = targetFromProvider(provider)
   const budget = Math.max(1, deadline - Date.now())
 
   const firstTimeout = callTimeoutMs(budget, plan.mayEscalate, callCap)
-  const first = await llmAiTurn(state, orders, {
+  const first = await llmNarrativeTurn(input, {
     model: plan.primaryModel,
     timeoutMs: firstTimeout,
     budgetDeadline: deadline,
@@ -126,63 +131,7 @@ async function fetchProviderCascade(
   })
 
   if (first.ok) {
-    const rejection = measureRejectionRate(state, first.turn, interpreted)
-    if (
-      plan.mayEscalate &&
-      plan.escalationModel &&
-      shouldEscalateOnRejections(rejection.rate)
-    ) {
-      const secondTimeout = timeoutForAttempt(deadline, false, callCap)
-      if (secondTimeout < 3000) {
-        logGmCall({
-          tag: "ostfront.gm.call",
-          tier: plan.tier,
-          provider: provider.id,
-          model: plan.escalationModel,
-          latencyMs: 0,
-          outcome: "escalated_skip",
-          escalated: true,
-          attempt: 2,
-          rejectionRate: rejection.rate,
-          rejectedCount: rejection.rejected,
-          proposalCount: rejection.total,
-          error: "time budget exhausted",
-        })
-        return { ok: true, turn: first.turn }
-      }
-
-      const second = await llmAiTurn(state, orders, {
-        model: plan.escalationModel,
-        timeoutMs: secondTimeout,
-        budgetDeadline: deadline,
-        target,
-      })
-      logGmCall({
-        tag: "ostfront.gm.call",
-        tier: plan.tier,
-        provider: provider.id,
-        model: plan.escalationModel,
-        latencyMs: second.latencyMs,
-        outcome: second.ok ? "ok" : outcomeFromFailure(second),
-        escalated: true,
-        attempt: 2,
-        zodIssueCount: second.ok ? 0 : second.zodIssueCount,
-        proposalCount: rejection.total,
-        rejectedCount: rejection.rejected,
-        rejectionRate: rejection.rate,
-        error: second.ok ? undefined : sanitizeError(second.message),
-      })
-      if (second.ok) return { ok: true, turn: second.turn }
-      return failureOutcome(`Strong model retry failed (${faultLabel(second)}).`, second, {
-        path: "cascade",
-        model: plan.escalationModel,
-        modelEnv: "LLM_MODEL_STRONG",
-        provider: provider.id,
-        elapsedMs: first.latencyMs + second.latencyMs,
-        reason: `${second.abortReason} (after rejections)`,
-      })
-    }
-    return { ok: true, turn: first.turn }
+    return { ok: true, narrative: first.narrative }
   }
 
   if (
@@ -201,7 +150,7 @@ async function fetchProviderCascade(
         reason: `time budget exhausted (${first.abortReason})`,
       })
     }
-    const second = await llmAiTurn(state, orders, {
+    const second = await llmNarrativeTurn(input, {
       model: plan.escalationModel,
       timeoutMs: secondTimeout,
       budgetDeadline: deadline,
@@ -219,7 +168,7 @@ async function fetchProviderCascade(
       zodIssueCount: second.ok ? 0 : second.zodIssueCount,
       error: second.ok ? undefined : sanitizeError(second.message),
     })
-    if (second.ok) return { ok: true, turn: second.turn }
+    if (second.ok) return { ok: true, narrative: second.narrative }
     return failureOutcome("Game master could not produce valid JSON.", second, {
       path: "cascade",
       model: plan.escalationModel,
@@ -281,14 +230,6 @@ function modelEnvFor(model: string, provider: LlmProvider): GmModelEnv {
   return provider.strongModel !== null && model === provider.strongModel ? "LLM_MODEL_STRONG" : "LLM_MODEL"
 }
 
-function faultLabel(result: LlmFailure): string {
-  if (result.kind === "timeout") return "timeout"
-  if (result.kind === "empty") return "empty response"
-  if (result.kind === "zod") return "validation"
-  if (result.httpStatus) return `HTTP ${result.httpStatus}`
-  return "request failed"
-}
-
 function playerFault(result: LlmFailure): string {
   if (result.kind === "timeout") return "The game master could not be reached (timeout)"
   if (result.kind === "empty") return "The game master could not be reached (empty response)"
@@ -333,7 +274,7 @@ function timeoutForAttempt(deadline: number, anotherMayFollow: boolean, callCap:
 }
 
 function outcomeFromFailure(
-  result: Extract<Awaited<ReturnType<typeof llmAiTurn>>, { ok: false }>,
+  result: Extract<Awaited<ReturnType<typeof llmNarrativeTurn>>, { ok: false }>,
 ): "zod_fail" | "http_error" | "timeout" | "empty" {
   if (result.kind === "zod") return "zod_fail"
   if (result.kind === "timeout") return "timeout"
