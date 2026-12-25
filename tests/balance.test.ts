@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it } from "vitest"
 import { createInitialState, createScenario } from "@/lib/data/scenario"
-import { projectIncome, spendable } from "@/lib/engine/economy"
-import { engagementOdds } from "@/lib/engine/turn"
+import { projectIncome } from "@/lib/engine/economy"
 import { playTurn } from "@/lib/gm"
 import { scenarioSpec } from "@/lib/data/objectives"
-import type { GameState, PlayerOrder } from "@/lib/types"
+import type { GameState } from "@/lib/types"
 
 beforeEach(() => {
   delete process.env.LLM_API_KEY
@@ -61,11 +60,16 @@ describe("balance", () => {
     expect(idle.state.result).not.toBeNull()
   })
 
-  it("lets a prepared Gorlice offensive break Lemberg", async () => {
+  it("lets a prepared converging Gorlice offensive break Lemberg", async () => {
+    // ADR 024: a single-origin stack out of Kraków no longer breaks Lemberg on
+    // turn 0. The prepared offensive converges from Kraków, Stanislav and
+    // Bukovina and leaves the Guard Corps holding Kraków.
     let state = createScenario("gorlice", "normal")
     state = (
       await playTurn(state, [
         { type: "attack", from: "krakow", target: "lwow", unitIds: ["g-kra-11", "g-kra-x", "g-kra-art"] },
+        { type: "attack", from: "stanislawow", target: "lwow", unitIds: ["g-sta-cav"] },
+        { type: "attack", from: "bucovina", target: "lwow", unitIds: ["g-buc-inf"] },
       ])
     ).state
     expect(state.provinces.find((province) => province.id === "lwow")?.controller).toBe("central")
@@ -78,14 +82,24 @@ describe("balance", () => {
     expect(state.provinces.find((province) => province.id === "lwow")?.controller).toBe("russia")
     state = (
       await playTurn(state, [
-        { type: "attack", from: "krakow", target: "lwow", unitIds: ["g-kra-11", "g-kra-grd", "g-kra-art"] },
+        { type: "attack", from: "krakow", target: "lwow", unitIds: ["g-kra-11", "g-kra-x", "g-kra-art"] },
+        { type: "attack", from: "stanislawow", target: "lwow", unitIds: ["g-sta-cav"] },
+        { type: "attack", from: "bucovina", target: "lwow", unitIds: ["g-buc-inf"] },
       ])
     ).state
     expect(state.provinces.find((province) => province.id === "krakow")?.controller).toBe("central")
     expect(state.provinces.find((province) => province.id === "lwow")?.units.some((unit) => unit.faction === "central")).toBe(true)
+    // The Guard Corps never left: Kraków's home garrison is intact.
+    expect(
+      state.provinces.find((province) => province.id === "krakow")?.units.some((unit) => unit.id === "g-kra-grd"),
+    ).toBe(true)
   })
 
-  it("makes Easy kinder than Hard for a player who attacks the nearest battle", async () => {
+  it("makes Easy kinder than Hard for a prepared player", async () => {
+    // ADR 024: the crude nearest-battle script stalls against the concentration
+    // discount, so this uses the balance sim's own `sensible` policy — the same
+    // one `npm run` balance checks report — which converges and disperses.
+    const { sensible } = await import("@/scripts/balance-sim")
     const rank: Record<string, number> = {
       defeat: 0,
       draw: 1,
@@ -95,53 +109,18 @@ describe("balance", () => {
       brilliant: 5,
     }
     async function grade(difficulty: "easy" | "hard", seed: number) {
-      const minOdds = difficulty === "easy" ? 0.92 : 1.15
-      const attackCap = difficulty === "easy" ? 3 : 2
+      const policy = sensible()
       let state = createInitialState(difficulty)
       state.seed = seed
       while (!state.result) {
-        const orders: PlayerOrder[] = []
-        const used = new Set<string>()
-        const options: { from: string; to: string; ids: string[]; ratio: number }[] = []
-        for (const province of state.provinces) {
-          if (province.controller !== "central" || province.supply < 30) continue
-          const units = province.units.filter((unit) => unit.faction === "central" && !used.has(unit.id))
-          const spare =
-            province.depot === "central" && units.length > 1
-              ? [...units].sort((a, b) => a.strength - b.strength).slice(1)
-              : units
-          if (!spare.length || (province.depot === "central" && spare.length >= units.length)) continue
-          let best: { to: string; ratio: number } | null = null
-          for (const neighbor of province.neighbors) {
-            const target = state.provinces.find((item) => item.id === neighbor)
-            if (!target || target.controller === "central") continue
-            const odds = engagementOdds(state, province.id, target.id, spare.map((unit) => unit.id))
-            if (!odds || odds.empty || odds.ratio < minOdds) continue
-            if (!best || odds.ratio > best.ratio) best = { to: target.id, ratio: odds.ratio }
-          }
-          if (best) options.push({ from: province.id, to: best.to, ids: spare.map((unit) => unit.id), ratio: best.ratio })
-        }
-        options.sort((a, b) => b.ratio - a.ratio)
-        for (const option of options.slice(0, attackCap)) {
-          orders.push({ type: "attack", from: option.from, target: option.to, unitIds: option.ids })
-          for (const id of option.ids) used.add(id)
-        }
-        const budget = spendable(state, "central", used)
-        if (budget.mp >= 6 && budget.ip >= 3) {
-          const yard = state.provinces.find(
-            (province) => province.controller === "central" && province.depot === "central" && province.supply >= 60,
-          )
-          if (yard) orders.push({ type: "recruit", provinceId: yard.id, unitKind: "infantry" })
-        }
-        state = (await playTurn(state, orders)).state
+        state = (await playTurn(state, policy(state))).state
       }
       return state.result?.grade ?? "draw"
     }
-    const seeds = [1000, 1017, 1034, 1051]
+    const seeds = [19150604, 19150605, 19150606, 19150607]
     const easy = await Promise.all(seeds.map((seed) => grade("easy", seed)))
     const hard = await Promise.all(seeds.map((seed) => grade("hard", seed)))
     const total = (grades: string[]) => grades.reduce((sum, grade) => sum + (rank[grade] ?? 0), 0)
-    // Supply capacity throttles massed depots; Easy scripts stall more often (draw) while Hard still reaches Victory on aggressive seeds.
     expect(total(easy)).toBeGreaterThanOrEqual(total(hard) - 6)
     expect(hard.some((item) => item === "victory" || item === "decisive")).toBe(true)
     expect(hard.some((item) => item === "defeat" || item === "draw")).toBe(true)

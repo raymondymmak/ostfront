@@ -4,7 +4,7 @@ import Image from "next/image"
 import { EconomyReadout } from "@/components/economy-readout"
 import { HudOptionsMenu } from "@/components/hud-options-menu"
 import { listedStrength } from "@/lib/engine/echelon"
-import { standing } from "@/lib/engine/victory"
+import { homeCityWarnings, standing } from "@/lib/engine/victory"
 import { statusLabel } from "@/lib/finale"
 import { scenarioSpec } from "@/lib/data/objectives"
 import { FACTION_LABEL } from "@/lib/format"
@@ -37,6 +37,7 @@ export function Hud({
   const russia = strength(state, "russia")
   const spec = scenarioSpec(state.scenario)
   const board = standing(state)
+  const homeWarnings = teachMode ? [] : homeCityWarnings(state)
   const shown = statusLabel(Boolean(state.result), state.result?.grade ?? board.grade)
   const total = central + russia
   const centralShare = total === 0 ? 0 : (central / total) * 100
@@ -132,6 +133,19 @@ export function Hud({
                     </span>
                   </span>
                 )}
+                {homeWarnings.map((warning) => (
+                  <span
+                    key={warning.provinceId}
+                    data-testid="home-warning"
+                    data-home-warning-level={warning.level}
+                    className="font-semibold text-destructive"
+                    title={warning.message}
+                  >
+                    {warning.level === "lost"
+                      ? `${warning.name} has fallen to Russia`
+                      : `${warning.name} is thinly held`}
+                  </span>
+                ))}
               </div>
             </>
           )}

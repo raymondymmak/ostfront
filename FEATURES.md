@@ -43,6 +43,16 @@ Each province has a **garrison supply capacity** (terrain base + depot bonus whe
 
 Trust: teaching resolve does **not** accept client `GameState` for grading. Full campaign **`/api/turn`** loads state from server Redis by `gameId` and accepts only `expectedTurn` and `orders` (server seed, #26).
 
+## Scoring bands, concentration, supply fall-back, and home-city warnings (ADR 024)
+
+Scores are monotonic by grade: defeat −400…−101, draw −100…199, marginal 200…399, victory 400…599, decisive 600…899, brilliant 900…1300 (`scoreBreakdown` in `lib/engine/victory.ts`). Within a band: grade base + 10 per VP + 15 per spare fortnight − min(90, CP strength lost ÷ 5). The chronicle closing line prints the breakdown (`describeScore`). A defeat can no longer outscore a draw; an idle draw (−4 in the playtest line) finishes at the bottom of its band.
+
+**Concentration:** strength above a launch province's feeding capacity counts at 30% in live assaults, and a depot's bulk-ration floor covers only the feedable garrison. The Orders-panel odds (which use the assault path) show the discounted ratio, so see Kraków→Lemberg all-in at ~0.8:1 while the converging Kraków + Stanislav + Bukovina attack previews ~1.2:1. Warsaw and Kielce are documented 0-VP provinces (Warsaw still matters as a depot).
+
+**Supply freeze:** a province below 30 names its cause — crowded (garrison over capacity) or cut off (network < 30) — in hover tags (`Supply 22 < 30 · crowded`), refusals, and chronicle logistics (`describeSupplyProblem`). Formations there can **fall back** to a neighbouring friendly province with higher supply for 12% straggler attrition (−4 morale); attacks still need 30, and the attrition is not refunded by that fortnight's automatic refit or morale recovery. `previewMarch` / chip drags accept fall-back moves and the queue notes (`[data-testid=supply-warning]` family) explain the straggler cost.
+
+**Kraków warnings:** `[data-testid=home-warning]` in the HUD stats row when Kraków has fallen (`Kraków has fallen to Russia`, `data-home-warning-level=lost`) or is thinly held (`threatened`); chronicle `HOME CITY LOST.` / `HOME CITY AT RISK.` lines the fortnight it happens; emptying/thinning Kraków order notes state the defeat stakes.
+
 ## News cards (HOI4-style)
 
 After each fortnight resolves, up to four headline cards (`[data-testid=news-card]`) appear in a viewport-level overlay (`[data-testid=news-card-overlay]`, `z-index` above sidebar and map). **Onward** (`[data-testid=news-onward]`) or Enter advances; **Skip all** (`[data-testid=news-skip-all]`) or Esc dismisses the queue. Images use `[data-testid=news-card-photo]` or `[data-testid=news-card-map]` (stylized vignette, not the live map). Encirclement beats (when the engine marks a pocket) trump duplicate city headlines; city and encirclement cards may show a factual `[data-testid=news-card-losses]` line (`Ours −N · Theirs −M`) from engine `BattleFacts`, not from lore text.

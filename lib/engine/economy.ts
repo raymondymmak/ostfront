@@ -283,6 +283,12 @@ export function reinforceFaction(
   state: GameState,
   faction: Faction,
   attacked: ReadonlySet<string>,
+  /**
+   * Formations that fell back through low supply this fortnight (ADR 024):
+   * their straggler attrition is final for the turn — no same-turn refit heal
+   * and no morale recovery refunds it.
+   */
+  fallbackExhausted: ReadonlySet<string> = new Set(),
 ): string[] {
   const notes: string[] = []
   const purse = state.treasury[faction]
@@ -294,7 +300,7 @@ export function reinforceFaction(
     for (const unit of units) {
       if (unit.faction !== faction) continue
       const max = unit.maxStrength ?? unit.strength
-      if (!attacked.has(unit.id)) {
+      if (!attacked.has(unit.id) && !fallbackExhausted.has(unit.id)) {
         const need = Math.max(0, Math.min(HEAL_POINTS, max - unit.strength))
         let gain = 0
         while (gain < need && purse.mp > 0) {
@@ -306,7 +312,7 @@ export function reinforceFaction(
           healed.push(unit.name)
         }
       }
-      if (unit.morale < MORALE_TARGET) {
+      if (!fallbackExhausted.has(unit.id) && unit.morale < MORALE_TARGET) {
         unit.morale = Math.min(MORALE_TARGET, unit.morale + MORALE_GAIN)
       }
     }

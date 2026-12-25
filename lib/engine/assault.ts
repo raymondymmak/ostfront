@@ -1,9 +1,11 @@
 import { attackerPower, flankMultiplier } from "@/lib/engine/combat"
 import { fightingUnits, independentFormations, partyOf } from "@/lib/engine/echelon"
 import {
-  attackerSupplyFromProvince,
+  assaultSupplyFromProvince,
+  concentrationFactor,
   CONVERGING_FLANK_MIN_SUPPLY,
   convergingAttackerSupply,
+  provinceSupplyCapacity,
 } from "@/lib/engine/supply"
 import type { Province, Unit } from "@/lib/types"
 
@@ -34,7 +36,7 @@ export function assaultAttackPower(
   const origins = [...new Set(prongs.map((prong) => prong.from.id))]
   const starvedConvergence =
     origins.length > 1 &&
-    prongs.some((prong) => attackerSupplyFromProvince(prong.from) < CONVERGING_FLANK_MIN_SUPPLY)
+    prongs.some((prong) => assaultSupplyFromProvince(prong.from) < CONVERGING_FLANK_MIN_SUPPLY)
 
   let attack = 0
   let pooledSupply: number | null = null
@@ -51,23 +53,33 @@ export function assaultAttackPower(
     multiplier = 1
   } else if (origins.length > 1) {
     for (const prong of prongs) {
-      attack += attackerPower(
-        prong.bodies,
-        attackerSupplyFromProvince(prong.from),
-        target.terrain,
-        target.fort,
-      )
+      attack += prongPower(prong, target)
     }
     multiplier = flankMultiplier(origins.length)
   } else {
-    attack = attackerPower(
-      prongs[0].bodies,
-      attackerSupplyFromProvince(prongs[0].from),
-      target.terrain,
-      target.fort,
-    )
+    attack = prongPower(prongs[0], target)
   }
 
   attack *= multiplier
   return { attack, multiplier, origins: origins.length, pooledSupply }
+}
+
+/**
+ * One prong's power with the concentration discount (ADR 024): strength over
+ * what the launch province can feed counts at CONCENTRATION_EXCESS_WEIGHT.
+ * The starved-convergence path above keeps its own worst-prong + target-choke
+ * penalty instead — it is already the harsher regime.
+ */
+function prongPower(prong: AssaultProng, target: Province): number {
+  const strength = prong.bodies.reduce((sum, unit) => sum + unit.strength, 0)
+  const factor = concentrationFactor(strength, provinceSupplyCapacity(prong.from))
+  return (
+    factor *
+    attackerPower(
+      prong.bodies,
+      assaultSupplyFromProvince(prong.from),
+      target.terrain,
+      target.fort,
+    )
+  )
 }

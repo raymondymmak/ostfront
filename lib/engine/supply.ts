@@ -69,6 +69,8 @@ export function defenderSupplyInProvince(province: Pick<Province, "supply" | "ne
  * Attack power uses capacity-scaled effective supply on the map.
  * Your own depot still issues bulk rations: attacks launched from a depot never
  * march below 72% of that province's network supply, even when the map shows overcrowding.
+ * Stavka and the advisor read odds through this helper; live assaults use
+ * `assaultSupplyFromProvince` below (ADR 024), so this preview helper is unchanged.
  */
 export function attackerSupplyFromProvince(province: Province): number {
   const network = province.networkSupply ?? province.supply
@@ -76,6 +78,97 @@ export function attackerSupplyFromProvince(province: Province): number {
     return Math.max(province.supply, Math.round(network * DEPOT_ATTACK_SUPPLY_FLOOR))
   }
   return province.supply
+}
+
+/**
+ * Supply a live assault actually marches at (ADR 024): the depot bulk-ration
+ * floor only covers the garrison the province can feed. Once strength exceeds
+ * capacity the floor is scaled by capacity ÷ garrison, so massing extra corps
+ * in one depot province no longer marches at full depot rates. Deliberately
+ * separate from `attackerSupplyFromProvince` so Stavka's own threat maths and
+ * the advisor's read of the board keep their existing inputs.
+ */
+export function assaultSupplyFromProvince(province: Province): number {
+  const network = province.networkSupply ?? province.supply
+  if (province.depot === province.controller) {
+    const garrison = garrisonStrengthInProvince(province)
+    const capacity = provinceSupplyCapacity(province)
+    const fedShare = garrison > 0 ? Math.min(1, capacity / garrison) : 1
+    const floor = Math.round(network * DEPOT_ATTACK_SUPPLY_FLOOR * fedShare)
+    return Math.max(province.supply, floor)
+  }
+  return province.supply
+}
+
+/**
+ * Concentration discount (ADR 024): fighting strength a single launch province
+ * sends into one assault beyond what that province can feed counts at reduced
+ * weight. Splitting the same strength across several launch provinces (a
+ * pincer) is not discounted, because each prong draws on its own capacity.
+ */
+export const CONCENTRATION_EXCESS_WEIGHT = 0.3
+
+export function concentrationFactor(attackingStrength: number, originCapacity: number): number {
+  if (attackingStrength <= 0 || originCapacity <= 0 || attackingStrength <= originCapacity) {
+    return 1
+  }
+  const excess = attackingStrength - originCapacity
+  return (originCapacity + excess * CONCENTRATION_EXCESS_WEIGHT) / attackingStrength
+}
+
+/** Why a province sits below the march floor: too many mouths, or no road home. */
+export type SupplyDiagnosis = {
+  cause: "crowded" | "cut-off"
+  effectiveSupply: number
+  networkSupply: number
+  capacity: number
+  garrisonStrength: number
+}
+
+export function diagnoseSupply(province: Province): SupplyDiagnosis {
+  const networkSupply = province.networkSupply ?? province.supply
+  return {
+    // A healthy network line with a starving effective figure means the
+    // garrison itself is the problem; a broken network line means convoys
+    // cannot reach the province at all.
+    cause: networkSupply < 30 ? "cut-off" : "crowded",
+    effectiveSupply: province.supply,
+    networkSupply,
+    capacity: provinceSupplyCapacity(province),
+    garrisonStrength: garrisonStrengthInProvince(province),
+  }
+}
+
+export function describeSupplyProblem(province: Province): string {
+  const diagnosis = diagnoseSupply(province)
+  if (diagnosis.cause === "cut-off") {
+    return (
+      `${province.name} is cut off: network supply ${diagnosis.networkSupply} < 30 ` +
+      `(no working route to a friendly depot). Fall back toward better-supplied provinces or retake a linking province.`
+    )
+  }
+  return (
+    `${province.name} is overcrowded: ${diagnosis.garrisonStrength} strength against feeding ` +
+    `capacity ${diagnosis.capacity} (network supply ${diagnosis.networkSupply}). Disperse the stack or fall back to better-supplied provinces.`
+  )
+}
+
+/** Short cause tag for hover lines, e.g. `Supply 22 < 30 · crowded`. */
+export function supplyCauseTag(province: Province): string {
+  return diagnoseSupply(province).cause === "cut-off" ? "cut off" : "crowded"
+}
+
+/**
+ * Fall-back attrition (ADR 024): a formation leaving a province below supply 30
+ * for a better-supplied one straggles. The loss never drops a formation below
+ * fighting minimum strength here; morale pays the rest of the bill.
+ */
+export const FALLBACK_ATTRITION_FRACTION = 0.12
+export const FALLBACK_MORALE_COST = -4
+
+export function fallbackAttritionLoss(strength: number): number {
+  if (strength <= 5) return 0
+  return Math.min(Math.round(strength * FALLBACK_ATTRITION_FRACTION), strength - 5)
 }
 
 /**
@@ -88,9 +181,9 @@ export function convergingAttackerSupply(
   prongs: { from: Province; attackerStrength: number }[],
 ): number {
   if (prongs.length <= 1) {
-    return attackerSupplyFromProvince(prongs[0]?.from ?? target)
+    return assaultSupplyFromProvince(prongs[0]?.from ?? target)
   }
-  const worst = Math.min(...prongs.map((prong) => attackerSupplyFromProvince(prong.from)))
+  const worst = Math.min(...prongs.map((prong) => assaultSupplyFromProvince(prong.from)))
   const incoming = prongs.reduce((sum, prong) => sum + prong.attackerStrength, 0)
   const garrison = garrisonStrengthInProvince(target)
   const feed = provinceSupplyCapacity(target)

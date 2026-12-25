@@ -137,8 +137,8 @@ describe("reduceChipDrag", () => {
     })
     expect(blocked.dropped.queued).toBe(false)
     expect(blocked.dropped.queue).toEqual([])
-    expect(blocked.moved.reason).toBe("Supply 29 < 30")
-    expect(blocked.dropped.reason).toBe("Supply 29 < 30")
+    expect(blocked.moved.reason).toBe("Supply 29 < 30 · crowded")
+    expect(blocked.dropped.reason).toBe("Supply 29 < 30 · crowded")
 
     const russian = drop(state, queue, "g-kie-inf", "kielce", "krakow", () => {
       throw new Error("illegal drop must not allocate an id")
@@ -170,7 +170,7 @@ describe("reduceChipDrag", () => {
     krakow.units = krakow.units.filter((unit) => unit.id === "g-kra-11")
     const result = drop(state, [], "g-kra-11", "krakow", "katowice")
     expect(result.dropped.queued).toBe(true)
-    expect(result.dropped.reason).toMatch(/empties the Kraków depot/)
+    expect(result.dropped.reason).toMatch(/empties Kraków, your home city/)
   })
 
   it("cancels without writing, and reports edge pan while the pointer is dragging", () => {
